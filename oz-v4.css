@@ -120,3 +120,20 @@ html[data-theme="light"] .wa-btn{background:#dff6e8;border-color:#a8e0bf;color:#
 @media(max-width:1200px){#page-content:has(.quote-float){padding-bottom:70px}.quote-float{display:flex;position:fixed;left:14px;right:14px;bottom:14px;z-index:15;align-items:center;gap:12px;padding:13px 16px;border-radius:14px;border:1px solid #ff5a0070;background:#1a120dee;backdrop-filter:blur(10px);color:#fff;box-shadow:0 14px 34px #000a}.quote-float span{font-size:12px;color:#c9c1ba}.quote-float strong{margin-left:auto;font-size:18px;color:#ff8a45;font-variant-numeric:tabular-nums}.quote-float small{font-size:11px;color:#c9c1ba}html[data-theme="light"] .quote-float{background:#fffdf8ee;color:#1c1b19}.quote-layout{grid-template-columns:1fr}.quote-summary{position:static}.quote-toolbar{grid-template-columns:1fr 1fr}.commercial-strip{grid-template-columns:1fr}}
 @media(max-width:650px){.quote-toolbar{grid-template-columns:1fr}.quote-item{grid-template-columns:1fr auto;}.quote-item .stepper{grid-column:1/-1}.catalog-head{display:none}.catalog-row{grid-template-columns:1fr 1fr;border:1px solid var(--border);border-radius:11px;padding:8px}.digest-grid{grid-template-columns:1fr}}
 @media(prefers-reduced-motion:reduce){.btn:active,.wa-btn:active,.lead-tab:active,.strip-item:active,.stepper button:active{transform:none}}
+
+/* Orçamento com IA */
+.ai-panel{margin-bottom:18px;border-color:#ff5a0055;background:radial-gradient(600px circle at 0 0,#ff5a0012,transparent 60%),var(--card)}
+.ai-text{width:100%;resize:vertical;min-height:96px;line-height:1.5;margin-top:4px}
+.ai-actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:12px}
+.ai-actions .btn{margin-top:0}
+.ai-error{color:#ff9ca1;font-size:13px;margin:12px 0 0}
+.ai-result{margin-top:16px;border-top:1px solid var(--border);padding-top:14px;display:flex;flex-direction:column;gap:10px;font-size:13.5px;line-height:1.55}
+.ai-result p{margin:0}
+.ai-result ul{margin:6px 0 0;padding-left:18px;color:var(--muted)}
+.ai-alts{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px}
+.ai-alt{display:flex;justify-content:space-between;gap:10px;align-items:center;border:1px solid var(--border);border-radius:12px;padding:11px 13px}
+.ai-alt small{display:block;color:var(--muted);font-size:12px;margin-top:3px}
+.ai-alt .btn{margin-top:0;flex-shrink:0}
+
+/* Limpeza: aviso de modo e rodapé repetiam o que o perfil já mostra */
+.local-note,.footer{display:none!important}
