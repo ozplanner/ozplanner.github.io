@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex">
+<title>Abrindo o WhatsApp…</title><link rel="icon" type="image/png" href="assets/oz-logo.png">
+<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0a0a0a;color:#f5f5f5;font-family:Inter,Arial,sans-serif;text-align:center}p{color:#8d8d92;font-size:14px}a{display:inline-block;margin-top:14px;background:#25d366;color:#06260f;font-weight:800;text-decoration:none;padding:12px 18px;border-radius:12px}</style>
+</head><body><main><h1 style="font-size:20px">Abrindo o WhatsApp…</h1><p>Se não abrir sozinho, toque no botão.</p><a id="go" href="https://wa.me/5581992426036">Abrir WhatsApp</a></main>
+<script src="config.js"></script>
+<script>
+(function(){
+  var WHATSAPP='5581992426036';
+  var LABELS={bio:'Instagram (link da bio)',stories:'Destaque dos Stories',email:'Assinatura de e-mail',cartao:'Cartão / QR code'};
+  var q=new URLSearchParams(location.search);
+  var s=(q.get('s')||'bio').toLowerCase().replace(/[^a-z0-9_-]/g,'').slice(0,30)||'bio';
+  var chars='ABCDEFGHJKLMNPQRSTUVWXYZ23456789',code='';
+  var rnd=new Uint8Array(4);crypto.getRandomValues(rnd);for(var i=0;i<4;i++)code+=chars[rnd[i]%chars.length];
+  var msg='Olá, Matheus! Vim pelo '+(s==='bio'?'Instagram':'seu link')+' e gostaria de um orçamento. (cód. '+code+')';
+  var url='https://wa.me/'+WHATSAPP+'?text='+encodeURIComponent(msg);
+  document.getElementById('go').href=url;
+  var cfg=window.OZ_CONFIG||{};
+  var go=function(){location.replace(url)};
+  try{
+    fetch(cfg.supabaseUrl+'/rest/v1/oz_leads',{method:'POST',keepalive:true,headers:{'apikey':cfg.supabaseAnonKey,'Authorization':'Bearer '+cfg.supabaseAnonKey,'Content-Type':'application/json','Prefer':'return=minimal'},
+      body:JSON.stringify({ref_code:code,service:'Pedido de orçamento — '+(LABELS[s]||s),section:'link',source:s==='bio'?'bio':s,referrer:(document.referrer||'').slice(0,300),page_url:location.href.slice(0,300),device:/Mobi|Android|iPhone/i.test(navigator.userAgent)?'celular':'computador'})
+    }).finally(go);
+    setTimeout(go,1200);
+  }catch(e){go()}
+})();
+</script></body></html>

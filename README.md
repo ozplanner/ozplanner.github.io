@@ -57,3 +57,11 @@ Esta versão carrega oz-app-v2.js e oz-cloud-v2.js para evitar conflitos com scr
 - Os anexos são **links** para arquivos hospedados no Drive, não upload direto: copie o link de compartilhamento do Google Drive e cole no cadastro.
 
 Para atualizar no GitHub Pages, envie todos os arquivos do ZIP, substitua os anteriores e aguarde a publicação. O HTML referencia `oz-app-v3.js` para não reutilizar a versão antiga do script por cache.
+
+
+## NOVO (v4): Leads do site, Orçamentos e avisos por e-mail
+
+- **Leads do site**: cada clique nos botões de WhatsApp do site da Sōzza Studio vira um lead (tabela `oz_leads`, script `database-leads.sql`). A mensagem do cliente chega com um código (ex.: `cód. K7Q2`) para você achar o lead. O link `w.html?s=bio` faz o mesmo para a bio do Instagram.
+- **Orçamentos**: calculadora de pacotes personalizados com a tabela de preços editável por empresa, desconto, urgência, deslocamento, texto pronto para o WhatsApp e conversão em oportunidade.
+- **WhatsApp**: botões de conversa em oportunidades, clientes e leads.
+- **Avisos por e-mail**: `apps-script/OzAvisos.gs` roda na sua conta Google todo dia às 7h (tarefas, lembretes, comercial e assuntos em alta por nicho). O banco usa `database-avisos.sql`. O token fica só nas Propriedades do script, nunca no GitHub.

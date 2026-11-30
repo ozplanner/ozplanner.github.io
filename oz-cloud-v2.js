@@ -46,7 +46,7 @@
     }).catch(error=>{console.error('Falha ao salvar no Supabase:',error);announce('Erro de sincronização! Exporte um backup e confira sua conexão.');});
     return saveQueue;
   }
-  window.OZCloud={save,signIn,signOut,get mode(){return mode}};
+  window.OZCloud={save,signIn,signOut,get mode(){return mode},get client(){return mode==='cloud'?client:null},get user(){return user}};
   login.addEventListener('click',signIn);
   demo.addEventListener('click',()=>{mode='demo';user=null;dispatch(null)});
   $('#logout-button').addEventListener('click',signOut);
