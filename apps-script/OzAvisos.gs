@@ -18,7 +18,7 @@ const OZ = {
   supabaseUrl: 'https://ahthbmpgqwruqlpjctrd.supabase.co',
   // Chave pública (anon). Ela sozinha não lê nada: os dados só saem com o OZ_TOKEN.
   anonKey: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFodGhibXBncXdydXFscGpjdHJkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ0OTYzNDMsImV4cCI6MjExMDA3MjM0M30.0DJBKfjnEMUjwdw-7-FsGatIYfl-y-F2FSpCL3cHpFY',
-  appUrl: 'https://matheussilvacg7-bit.github.io/oz-planner/',
+  appUrl: 'https://ozplanner.github.io/',
   hora: 7,
   fuso: 'America/Recife'
 };
