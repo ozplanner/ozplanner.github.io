@@ -4,7 +4,7 @@
  * Roda na sua conta Google (script.google.com).
  *  - Todo dia às 7h: e-mail com prioridades (postagens a programar, prazos),
  *    aprovações paradas, lembretes, leads e assuntos em alta por nicho.
- *  - Todo dia às 12h: SÓ se houver tarefa de prioridade alta vencendo hoje
+ *  - Todo dia às 12h e às 19h: SÓ se houver tarefa de prioridade alta vencendo hoje
  *    (ou atrasada) e ainda não concluída, um aviso curto de atenção.
  *  - A cada 3 horas: copia tarefas com prazo e compromissos para a agenda
  *    "Ozzy" do Google Agenda, com lembrete no celular e por e-mail
@@ -27,6 +27,7 @@ const OZ = {
   appUrl: 'https://ozzyapp.github.io/',
   hora: 7,
   horaAlerta: 12, // aviso de atenção: prioridade alta ainda aberta no dia
+  horaNoite: 19,  // mesmo aviso à noite (hora em que o Matheus produz em casa)
   fuso: 'America/Recife'
 };
 
@@ -54,13 +55,14 @@ const MEUS_NICHOS = [
 
 function instalar() {
   ScriptApp.getProjectTriggers()
-    .filter(t => ['enviarResumoDiario', 'sincronizarAgenda', 'enviarAlertaMeioDia'].includes(t.getHandlerFunction()))
+    .filter(t => ['enviarResumoDiario', 'sincronizarAgenda', 'enviarAlertaMeioDia', 'enviarAlertaNoite'].includes(t.getHandlerFunction()))
     .forEach(t => ScriptApp.deleteTrigger(t));
   ScriptApp.newTrigger('enviarResumoDiario').timeBased().everyDays(1).atHour(OZ.hora).inTimezone(OZ.fuso).create();
   ScriptApp.newTrigger('enviarAlertaMeioDia').timeBased().everyDays(1).atHour(OZ.horaAlerta).inTimezone(OZ.fuso).create();
+  ScriptApp.newTrigger('enviarAlertaNoite').timeBased().everyDays(1).atHour(OZ.horaNoite).inTimezone(OZ.fuso).create();
   ScriptApp.newTrigger('sincronizarAgenda').timeBased().everyHours(3).create();
   sincronizarAgenda();
-  Logger.log('Pronto: resumo todo dia por volta das ' + OZ.hora + 'h, aviso de urgentes às ' + OZ.horaAlerta + 'h (só se houver) e agenda "Ozzy" a cada 3 horas.');
+  Logger.log('Pronto: resumo ~' + OZ.hora + 'h, avisos de urgentes ~' + OZ.horaAlerta + 'h e ~' + OZ.horaNoite + 'h (só se houver) e agenda "Ozzy" a cada 3 horas.');
 }
 
 /* ---------- Aviso do meio-dia: só prioridade alta que vence hoje (ou atrasada) e ainda não foi concluída ---------- */
@@ -68,34 +70,60 @@ function urgentesAbertas(data, today) {
   return (data.tasks || []).filter(t => t.status !== 'Concluído' && t.priority === 'Alta' && t.due && t.due <= today)
     .sort((a, b) => a.due.localeCompare(b.due));
 }
-function alertaHtml(data, list, today) {
+// Textos de cada horário (tom de conversa, como um colega lembrando)
+const ALERTA = {
+  dia: {
+    selo: 'OZZY · LEMBRETE DO MEIO-DIA',
+    assunto: (t, mais) => `\u{23F0} Matheus, ainda dá tempo: ${t}${mais}`,
+    oi: 'Oi, Matheus! Passando rapidinho.',
+    intro: n => n > 1 ? 'Essas tarefas importantes ainda não foram entregues hoje:' : 'Essa tarefa importante ainda não foi entregue hoje:',
+    fim: 'A tarde ainda é sua. Quando terminar, é só arrastar para <b>Entregue ✓</b> no Ozzy que eu paro de avisar.',
+    botao: 'Abrir minhas tarefas'
+  },
+  noite: {
+    selo: 'OZZY · LEMBRETE DA NOITE',
+    assunto: (t, mais) => `\u{2B50} Boa noite, Matheus! Ficou pendente: ${t}${mais}`,
+    oi: 'Boa noite, Matheus!',
+    intro: n => `Agora que você está em casa, que tal fechar ${n > 1 ? 'essas' : 'essa'} aqui antes de encerrar o dia?`,
+    fim: 'Se não der hoje, tudo bem: muda o prazo no Ozzy e eu te lembro no dia certo. Bom trabalho!',
+    botao: 'Abrir minhas tarefas'
+  }
+};
+function alertaHtml(data, list, today, momento) {
+  const tx = ALERTA[momento || 'dia'];
   const rows = list.map(t => {
     const late = t.due < today;
     const client = clientName(data, t.clientId) || 'Interna';
-    return `<p style="margin:0 0 10px;font-size:15px;font-weight:700;color:${late ? '#e76b70' : '#ff5a00'}">${esc(t.title)}<br><span style="font-size:12px;font-weight:500;color:#8d8d92">${esc(client)} · ${late ? 'atrasada desde ' + fmt(t.due) : 'vence hoje'}${t.status && t.status !== 'A fazer' ? ' · ' + esc(t.status) : ''}</span></p>`;
+    return `<p style="margin:0 0 12px;font-size:15px;font-weight:700;color:${late ? '#e76b70' : '#ff8845'}">${esc(t.title)}<br><span style="font-size:12px;font-weight:500;color:#8d8d92">${esc(client)} · ${late ? 'está atrasada desde ' + fmt(t.due) : 'vence hoje'}${t.status && t.status !== 'A fazer' ? ' · parou em ' + esc(t.status) : ''}</span></p>`;
   }).join('');
   return `<div style="background:#0a0a0a;padding:28px 12px;font-family:Inter,Arial,sans-serif;color:#f5f5f5"><div style="max-width:620px;margin:0 auto">
-    <p style="margin:0 0 14px;color:#ff5a00;font-size:11px;letter-spacing:.14em;font-weight:800">OZZY · ATENÇÃO</p>
-    <div style="background:#1d1111;border:1px solid #e76b7055;border-radius:16px;padding:18px 22px">
-      <h2 style="margin:0 0 12px;font-size:16px">Ainda não concluída${list.length > 1 ? 's' : ''} hoje (prioridade alta)</h2>${rows}</div>
-    <p style="text-align:center;margin:22px 0 0"><a href="${OZ.appUrl}#tasks" style="background:#ff5a00;color:#fff;text-decoration:none;padding:12px 20px;border-radius:10px;font-weight:700;font-size:14px">Abrir tarefas</a></p>
+    <p style="margin:0 0 14px;color:#ff5a00;font-size:11px;letter-spacing:.14em;font-weight:800">${tx.selo}</p>
+    <h1 style="margin:0 0 8px;font-size:20px;letter-spacing:-.02em">${tx.oi}</h1>
+    <p style="margin:0 0 16px;font-size:14px;line-height:1.55;color:#cfcfd2">${tx.intro(list.length)}</p>
+    <div style="background:#1a1512;border:1px solid #ff5a0044;border-radius:16px;padding:18px 22px 8px">${rows}</div>
+    <p style="margin:16px 0 0;font-size:14px;line-height:1.55;color:#cfcfd2">${tx.fim}</p>
+    <p style="text-align:center;margin:22px 0 0"><a href="${OZ.appUrl}#tasks" style="background:#ff5a00;color:#fff;text-decoration:none;padding:12px 20px;border-radius:10px;font-weight:700;font-size:14px">${tx.botao}</a></p>
+    <p style="color:#6c6c72;font-size:11px;text-align:center;margin-top:20px">Só te aviso quando tem tarefa de prioridade alta para hoje (ou atrasada) ainda aberta. — Ozzy</p>
   </div></div>`;
 }
-function alertaAssunto(data, list) {
+function alertaAssunto(data, list, momento) {
   const t = list[0];
   const c = clientName(data, t.clientId);
-  return `\u{26A0}\u{FE0F} ATENÇÃO: ${t.title}${c ? ' (' + c + ')' : ''} ainda não foi concluída${list.length > 1 ? ` (+${list.length - 1})` : ''}`;
+  const mais = list.length > 1 ? ` e mais ${list.length - 1}` : '';
+  return ALERTA[momento || 'dia'].assunto(`${t.title}${c ? ' (' + c + ')' : ''}`, mais);
 }
-function enviarAlertaMeioDia() {
+function enviarAlerta(momento) {
   const payload = lerOzzy();
   const data = payload.data || {};
   const prefs = Object.assign({ email: '' }, (data.settings || {}).digest || {});
   const today = Utilities.formatDate(new Date(), OZ.fuso, 'yyyy-MM-dd');
   const list = urgentesAbertas(data, today);
   if (!list.length) return; // nada urgente aberto: não manda nada
-  GmailApp.sendEmail(prefs.email || payload.email, semEmojiGrande(alertaAssunto(data, list)), 'Abra este e-mail em um leitor com HTML.',
-    { htmlBody: emojiParaHtml(alertaHtml(data, list, today)), name: 'Ozzy' });
+  GmailApp.sendEmail(prefs.email || payload.email, semEmojiGrande(alertaAssunto(data, list, momento)), 'Abra este e-mail em um leitor com HTML.',
+    { htmlBody: emojiParaHtml(alertaHtml(data, list, today, momento)), name: 'Ozzy' });
 }
+function enviarAlertaMeioDia() { enviarAlerta('dia'); }
+function enviarAlertaNoite() { enviarAlerta('noite'); }
 
 function lerOzzy() {
   const token = PropertiesService.getScriptProperties().getProperty('OZ_TOKEN');
@@ -170,19 +198,19 @@ function enviarResumoDiario() {
     const priority = open.filter(t => t.due && t.due <= addDays(2) && (t.type === 'Programar postagem' || t.priority === 'Alta'))
       .sort((a, b) => a.due.localeCompare(b.due));
     urgent += priority.length;
-    sections.push(block('\u{2691} Prioridades (até depois de amanhã)', priority.map(t => [t.type === 'Programar postagem' ? 'Postagem' : 'Alta', '#ff5a00', line(t)]), 'Nenhuma postagem para programar ou tarefa urgente nos próximos 2 dias.'));
+    sections.push(block('\u{2691} Prioridades dos próximos dias', priority.map(t => [t.type === 'Programar postagem' ? 'Postagem' : 'Alta', '#ff5a00', line(t)]), 'Nenhuma postagem ou tarefa urgente nos próximos 2 dias.'));
     // Aprovações paradas
     const waiting = open.filter(t => t.status === 'Aguardando aprovação' && daysAgo(t.sentForApprovalAt || t.updatedAt || t.created) >= 2);
     urgent += waiting.length;
-    if (waiting.length) sections.push(block('\u{23F3} Aprovações paradas', waiting.map(t => ['Cobrar', '#f8b85a', `${esc(t.title)} <span style="color:#8d8d92">· ${esc(clientName(data, t.clientId) || '')} · há ${daysAgo(t.sentForApprovalAt || t.updatedAt || t.created)} dias</span>`]), ''));
+    if (waiting.length) sections.push(block('\u{23F3} Esperando o cliente aprovar', waiting.map(t => ['Cobrar', '#f8b85a', `${esc(t.title)} <span style="color:#8d8d92">· ${esc(clientName(data, t.clientId) || '')} · há ${daysAgo(t.sentForApprovalAt || t.updatedAt || t.created)} dias</span>`]), ''));
     const dated = open.filter(t => t.due && !priority.includes(t));
     const allLate = open.filter(t => t.due && t.due < today).sort((a, b) => a.due.localeCompare(b.due));
     const allToday = open.filter(t => t.due === today);
     const allTomorrow = open.filter(t => t.due === addDays(1));
-    allLate.forEach(t => alerts.push([0, `ATRASADA: ${tname(t)} — venceu ${fmt(t.due)}`]));
-    allToday.forEach(t => alerts.push([1, `VENCE HOJE: ${tname(t)}`]));
-    allTomorrow.forEach(t => alerts.push([2, `Vence amanhã: ${tname(t)}`]));
-    waiting.forEach(t => alerts.push([3, `Cobrar aprovação: ${tname(t)}`]));
+    allLate.forEach(t => alerts.push([0, `${tname(t)} ficou atrasada (venceu ${fmt(t.due)})`, `Ficou pra trás: ${tname(t)}`]));
+    allToday.forEach(t => alerts.push([1, `${tname(t)} vence hoje`, `Hoje é dia de: ${tname(t)}`]));
+    allTomorrow.forEach(t => alerts.push([2, `${tname(t)} vence amanhã`, `Amanhã vence: ${tname(t)}`]));
+    waiting.forEach(t => alerts.push([3, `Vale cobrar a aprovação de ${tname(t)}`, `Vale cobrar a aprovação de ${tname(t)}`]));
     const late = dated.filter(t => t.due < today);
     const now = dated.filter(t => t.due === today);
     const soon = dated.filter(t => t.due > today && t.due <= addDays(3));
@@ -192,7 +220,7 @@ function enviarResumoDiario() {
       ...now.map(t => ['Hoje', '#ff5a00', line(t)]),
       ...soon.map(t => ['Em breve', '#f8b85a', line(t)])
     ];
-    sections.push(block('Tarefas e prazos', rows, 'Nenhuma outra tarefa atrasada ou para os próximos 3 dias.'));
+    sections.push(block('Outras tarefas com prazo', rows, 'Nenhuma outra tarefa para os próximos 3 dias.'));
     // Referências de conteúdo guardadas pelo Telegram (sem prazo): ficam aqui até virarem conteúdo
     const refs = open.filter(t => (t.tags || []).indexOf('referência') >= 0 && !t.due)
       .sort((a, b) => String(a.created || '').localeCompare(String(b.created || '')));
@@ -201,7 +229,7 @@ function enviarResumoDiario() {
         const links = (t.attachments || []).map(a => `<a href="${esc(a.url)}" style="color:#ff8845;text-decoration:none">${esc(a.name || 'link')} \u{2197}</a>`).join(' · ');
         return `${esc(t.title.replace(/^Referência:\s*/, ''))} <span style="color:#8d8d92">· guardada ${ago(t.created)}</span>${links ? '<br>' + links : ''}`;
       };
-      sections.push(block('\u{1F4A1} Referências salvas para conteúdo', refs.slice(0, 6).map(t => ['Ideia', '#ff8845', refLine(t)])
+      sections.push(block('\u{1F4A1} Ideias que você guardou', refs.slice(0, 6).map(t => ['Ideia', '#ff8845', refLine(t)])
         .concat(refs.length > 6 ? [['+', '#ff8845', `e mais ${refs.length - 6} no Ozzy`]] : []), ''));
     }
   }
@@ -211,8 +239,8 @@ function enviarResumoDiario() {
       .sort((a, b) => (a.date + (a.time || '')).localeCompare(b.date + (b.time || '')));
     const rows = evs.map(e => [e.date === today ? 'Hoje' : 'Amanhã', e.date === today ? '#ff5a00' : '#88a8ff', `${e.time ? esc(e.time) + ' · ' : ''}${esc(e.title)} <span style="color:#8d8d92">· ${esc(e.type || 'Compromisso')}</span>`]);
     urgent += evs.filter(e => e.date === today).length;
-    evs.filter(e => e.date === today).forEach(e => alerts.push([1, `HOJE${e.time ? ' ' + e.time : ''}: ${e.title}`]));
-    sections.push(block('Lembretes', rows, 'Nada agendado para hoje e amanhã.'));
+    evs.filter(e => e.date === today).forEach(e => alerts.push([1, `Hoje${e.time ? ' às ' + e.time : ''}: ${e.title}`, `Hoje${e.time ? ' às ' + e.time : ''}: ${e.title}`]));
+    sections.push(block('Compromissos', rows, 'Nada marcado para hoje e amanhã.'));
   }
 
   if (prefs.commercial) {
@@ -224,7 +252,7 @@ function enviarResumoDiario() {
     ];
     if (leads.length > 8) rows.push(['+', '#33bd83', `e mais ${leads.length - 8} lead(s) no Ozzy`]);
     urgent += leads.length + follow.length;
-    sections.push(block('Comercial', rows, 'Nenhum lead novo e nenhum retorno marcado para hoje.'));
+    sections.push(block('Comercial: hora de dar retorno', rows, 'Nenhum lead novo e nenhum retorno marcado para hoje.'));
   }
 
   if (prefs.trends) sections.push(trendsBlock(MEUS_NICHOS));
@@ -234,25 +262,27 @@ function enviarResumoDiario() {
   // Assunto já diz o principal (dá pra ler sem abrir o e-mail)
   let subject;
   if (alerts.length) {
-    const first = alerts[0][1];
-    // Só emojis "pequenos" no assunto (o GmailApp quebra os grandes, como 🟠): atrasada ⛔ · hoje ⏰ · amanhã/cobrar ⚠️
-    const icon = alerts[0][0] === 0 ? '\u{26D4}' : alerts[0][0] === 1 ? '\u{23F0}' : '\u{26A0}\u{FE0F}';
-    subject = `${icon} ${first}${alerts.length > 1 ? ` (+${alerts.length - 1})` : ''}`;
+    const first = alerts[0][2];
+    // Só emojis "pequenos" no assunto (o GmailApp quebra os grandes, como 🟠): atrasada ⛔ · resto ☀️
+    const icon = alerts[0][0] === 0 ? '\u{26D4}' : '\u{2600}\u{FE0F}';
+    subject = `${icon} Bom dia, Matheus! ${first}${alerts.length > 1 ? ` e mais ${alerts.length - 1}` : ''}`;
   } else {
-    subject = `\u{2705} Ozzy ${dateLabel}: tudo em dia`;
+    subject = `\u{2705} Bom dia, Matheus! Tudo em dia hoje (${dateLabel})`;
   }
   const colors = ['#e76b70', '#ff5a00', '#f8b85a', '#f8b85a'];
   const topBox = alerts.length
-    ? `<div style="background:#1d1111;border:1px solid #e76b7055;border-radius:16px;padding:18px 22px;margin-bottom:14px"><h2 style="margin:0 0 10px;font-size:16px">Atenção agora</h2>${alerts.map(([lv, txt]) => `<p style="margin:0 0 8px;font-size:15px;font-weight:700;color:${colors[lv]}">${esc(txt)}</p>`).join('')}</div>`
-    : `<div style="background:#101a14;border:1px solid #33bd8355;border-radius:16px;padding:18px 22px;margin-bottom:14px"><p style="margin:0;font-size:15px;font-weight:700;color:#33bd83">Nada atrasado e nada vencendo hoje ou amanhã.</p></div>`;
+    ? `<div style="background:#1d1111;border:1px solid #e76b7055;border-radius:16px;padding:18px 22px;margin-bottom:14px"><h2 style="margin:0 0 10px;font-size:16px">O que pede sua atenção hoje</h2>${alerts.map(([lv, txt]) => `<p style="margin:0 0 8px;font-size:15px;font-weight:700;color:${colors[lv]}">${esc(txt)}</p>`).join('')}</div>`
+    : `<div style="background:#101a14;border:1px solid #33bd8355;border-radius:16px;padding:18px 22px;margin-bottom:14px"><p style="margin:0;font-size:15px;font-weight:700;color:#33bd83">Dia tranquilo: nada atrasado e nada vencendo hoje ou amanhã. Aproveita!</p></div>`;
   const html = `<div style="background:#0a0a0a;padding:28px 12px;font-family:Inter,Arial,sans-serif;color:#f5f5f5">
     <div style="max-width:620px;margin:0 auto">
       <p style="margin:0;color:#ff5a00;font-size:11px;letter-spacing:.14em;font-weight:800">OZZY · RESUMO DO DIA</p>
-      <h1 style="margin:6px 0 18px;font-size:22px;letter-spacing:-.03em">Bom dia, Matheus<span style="color:#ff5a00">.</span></h1>
+      <h1 style="margin:6px 0 6px;font-size:22px;letter-spacing:-.03em">Bom dia, Matheus<span style="color:#ff5a00">!</span></h1>
+      <p style="margin:0 0 18px;font-size:14px;line-height:1.55;color:#cfcfd2">${alerts.length ? 'Separei o que importa pra você começar o dia sabendo por onde ir.' : 'Separei o resumo do seu dia. Nada urgente por aqui.'}</p>
       ${topBox}
       ${sections.join('')}
       <p style="text-align:center;margin:26px 0 0"><a href="${OZ.appUrl}" style="background:#ff5a00;color:#fff;text-decoration:none;padding:12px 20px;border-radius:10px;font-weight:700;font-size:14px">Abrir o Ozzy</a></p>
-      <p style="color:#6c6c72;font-size:11px;text-align:center;margin-top:22px">Você recebe este e-mail porque ligou os avisos no Ozzy. Para mudar o que aparece, vá em Configurações > Avisos por e-mail.</p>
+      <p style="margin:22px 0 0;font-size:14px;text-align:center;color:#cfcfd2">Bom trabalho hoje! — Ozzy</p>
+      <p style="color:#6c6c72;font-size:11px;text-align:center;margin-top:14px">Para mudar o que aparece aqui, vá em Configurações > Avisos por e-mail no Ozzy.</p>
     </div></div>`;
   GmailApp.sendEmail(to, semEmojiGrande(subject), 'Abra este e-mail em um leitor com HTML.', { htmlBody: emojiParaHtml(html), name: 'Ozzy' });
 }
