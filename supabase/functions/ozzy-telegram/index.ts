@@ -6,7 +6,6 @@
 
 import { createClient } from "npm:@supabase/supabase-js@2";
 
-
 /* ======== leitor de mensagens (parse.ts) ======== */
 // Ozzy — leitor de mensagens em português (sem IA).
 // "amanhã finalizar roteiro da Avvistare urgente" -> tarefa com prazo, cliente e prioridade.
@@ -56,7 +55,8 @@ function todayRecife(now = new Date()): Date {
 const addDays = (d: Date, n: number) => new Date(d.getTime() + n * 86400_000);
 
 function parseMessage(raw: string, clients: Client[], now = new Date()): Parsed {
-  let text = " " + raw.trim().replace(/\s+/g, " ") + " ";
+  // Aspas soltas do ditado do teclado ("R” aquel") saem do título
+  let text = " " + raw.trim().replace(/[“”"]/g, "").replace(/\s+/g, " ") + " ";
   let low = text.toLowerCase();
   const today = todayRecife(now);
   let date = "", time = "";
@@ -157,6 +157,159 @@ function fmtDate(isoDate: string): string {
   return `${wd} ${pad(d)}/${pad(mo)}`;
 }
 
+/* ======== avisos comerciais (commercial.ts) ======== */
+// Ozzy — avisos comerciais pelo Telegram (sem IA).
+// "enviei o orçamento da Raquel Rolim e do Joab"  -> Kanban Comercial, etapa "Proposta enviada"
+// "entrou cliente novo: Clínica Sorriso"          -> etapa "Fechado"
+// "a Padaria Central está em prospecção"          -> etapa "Novo contato"
+// "negociando com a WR" / "a Avvistare desistiu"  -> "Negociação" / "Cancelado"
+// Se a oportunidade já existe (mesmo nome), só muda a etapa. Lembretes de "mandar orçamento" daquele nome são concluídos.
+
+type Stage = "Novo contato" | "Proposta enviada" | "Negociação" | "Fechado" | "Cancelado";
+type CommercialResult = {
+  stage: Stage;
+  items: { id: string; name: string; created: boolean; prev?: string }[];
+  doneTasks: { id: string; title: string }[];
+  undo: { kind: "commercial"; title: string; created: string[]; moved: { id: string; prev: string }[]; done: string[] };
+};
+
+const nrm = (s: string) => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[“”"'‘’]/g, "").trim();
+
+// Ordem importa: o primeiro que bater decide a etapa.
+const RULES: { stage: Stage; re: RegExp }[] = [
+  { stage: "Cancelado", re: /\b(nao fechou|nao vai fechar|desistiu|desistiram|cancelou|cancelaram|recusou|recusaram|perdi (o|a)?\s*cliente)\b/ },
+  { stage: "Fechado", re: /\b(entrou(?! em contato)|entraram|fechou|fecharam|fechei|fechamos|aprovou|aprovaram|cliente novo|nova cliente|novo cliente|novos clientes|virou cliente|contratou|contrataram|assinou|assinaram)\b/ },
+  { stage: "Negociação", re: /\b(negociando|negociacao|em negociacao|contraproposta|pediu desconto|pediram desconto)\b/ },
+  { stage: "Proposta enviada", re: /\b((enviei|mandei|enviamos|mandamos|passei|repassei)\b.{0,40}\b(orcamentos?|propostas?)|(orcamentos?|propostas?)\b.{0,60}\b(enviad[oa]s?|mandad[oa]s?))\b/ },
+  { stage: "Novo contato", re: /\b(prospeccao|prospectando|prospectei|prospectado|novo contato|novo lead|chegou (um|uma) lead|lead novo|entrou em contato|me chamou|chamou no (whats|whatsapp|direct|insta))\b/ },
+];
+
+// Pedido de tarefa (futuro) não é aviso comercial: "mandar orçamento pra X amanhã", "prospectar 10 clínicas".
+const FUTURE = /\b(me lembra|lembrar|lembrete|tenho que|preciso|vou |mandar|enviar|fazer|montar|prospectar|amanha|depois de amanha|semana que vem)\b/;
+
+// O \b do JavaScript não entende acento ("está" não termina em \b). U() troca por uma borda que entende.
+const UB = String.raw`(?:(?<=^|[^\p{L}\p{N}])(?=[\p{L}\p{N}])|(?<=[\p{L}\p{N}])(?=[^\p{L}\p{N}]|$))`;
+const U = (re: RegExp) => new RegExp(re.source.split(String.raw`\b`).join(UB), re.flags.includes("u") ? re.flags : re.flags + "u");
+
+// Palavras que tiramos para sobrar só o(s) nome(s).
+const FILLER = [
+  /\b(entrou em contato|me chamou|chamou)( (pelo|no|na|via) (whats|whatsapp|zap|direct|insta|instagram|telefone|e-?mail|site))?\b/gi, /\b(pelo|no|na|via) (whats|whatsapp|zap|direct|insta|instagram|site)\b/gi,
+  /\bna empresa (s[oō]zza|sozza|komunica)( studio| mais)?\b/gi, /\b(pela|pra|para a|da) (s[oō]zza|sozza|komunica)( studio| mais)?\b/gi,
+  /\b(s[oō]zza|sozza) studio\b/gi, /\bkomunica mais\b/gi,
+  /\b(s[oó] )?(pra|para) (avisar|informar|registrar)( que)?\b/gi, /\b(informando|avisando|registrando|lembrando)( que)?\b/gi,
+  /\b(coloca|coloque|bota|anota|joga|move|mova|passa)( isso| ai| a[ií])?( (no|na|pro|para o|pra) (comercial|kanban|funil|crm)( do ozzy)?)?\b/gi,
+  /\b(no|na|pro|para o|pra) (comercial|kanban|funil|crm)( do ozzy)?\b/gi,
+  /\b(j[aá] )?(enviei|mandei|enviamos|mandamos|passei|repassei)\b/gi, /\b(enviad[oa]s?|mandad[oa]s?)\b/gi,
+  /\b(os|o|as|a|um|uma|dois|duas|tr[eê]s)?\s*(or[cç]amentos?|propostas?)\b/gi,
+  /\b(entrou|entraram|fechou|fecharam|fechei|fechamos|aprovou|aprovaram|virou|contratou|contrataram|assinou|assinaram)( com| o| a| um| uma)?\b/gi,
+  /\b(um |uma |o |a |os |as )?(clientes? novos?|novas? clientes?|novos? clientes?|clientes?)\b/gi,
+  /\b(est[aá]|est[aã]o|t[aá]|ficou|ficaram|segue|seguem)?\s*(em )?(prospec[cç][aã]o|negocia[cç][aã]o)\b/gi,
+  /\b(prospectando|prospectei|prospectado|negociando|novo contato|novo lead|lead novo|entrou em contato|me chamou)\b/gi,
+  /\b(n[aã]o fechou|n[aã]o vai fechar|desistiu|desistiram|cancelou|cancelaram|recusou|recusaram|pediu desconto|pediram desconto|contraproposta)\b/gi,
+  /\b(hoje|ontem|agora|agora h[aá] pouco|ainda|tamb[eé]m|j[aá]|que|com sucesso)\b/gi,
+  /R?\$\s*[\d.,]+(\s*(mil|reais))?/gi,
+];
+const LEAD = /^(e|de|da|do|das|dos|para|pra|pro|ao|à|a|o|com|na|no|pela|pelo|que|um|uma|:|,|-|\.)\s+/i;
+const TAIL = /\s+(e|de|da|do|para|pra|pro|com|na|no|que|a|o)$/i;
+
+function names(text: string): string[] {
+  let t = " " + text.replace(/[“”"‘’]/g, " ").replace(/\s+/g, " ") + " ";
+  for (const re of FILLER) t = t.replace(U(re), " ");
+  return t
+    .split(U(/\s*(?:,|;|\/|&|\+|\be tamb[eé]m\b|\be\b)\s*/i))
+    .map((p) => {
+      let s = p.replace(/\s+/g, " ").trim().replace(/[.!?:]+$/g, "").trim();
+      for (let i = 0; i < 4; i++) s = s.replace(LEAD, "").replace(TAIL, "").trim();
+      return s;
+    })
+    .filter((s) => s.length >= 2 && /\p{L}/u.test(s))
+    .map((s) => s.charAt(0).toUpperCase() + s.slice(1))
+    .slice(0, 8);
+}
+
+function companyOf(data: any, text: string): string {
+  const low = nrm(text);
+  const comps = data.companies || [];
+  const want = /\bkomunica\b/.test(low) ? "komunica" : "sozza";
+  const c = comps.find((c: any) => c.id === want || nrm(c.name).replace("ō", "o").includes(want.slice(0, 4)));
+  return (c || comps[0] || { id: "sozza" }).id;
+}
+
+/** Reconhece o aviso comercial. Devolve a etapa ou null (aí segue como tarefa comum). */
+function commercialStage(text: string): Stage | null {
+  const low = " " + nrm(text) + " ";
+  const rule = RULES.find((r) => r.re.test(low));
+  if (!rule) return null;
+  // "mandar orçamento pra X amanhã" é tarefa; "mandei orçamento" é aviso.
+  if (rule.stage === "Proposta enviada" || rule.stage === "Novo contato") {
+    const pastOrState = /\b(enviei|mandei|enviamos|mandamos|passei|repassei|enviad[oa]s?|mandad[oa]s?|prospeccao|prospectando|prospectei|prospectado|novo contato|novo lead|lead novo|entrou em contato|me chamou|chamou no)\b/.test(low);
+    if (!pastOrState && FUTURE.test(low)) return null;
+  }
+  return rule.stage;
+}
+
+function commercialUpdate(data: any, text: string, newId: () => string, now = new Date()): CommercialResult | null {
+  const stage = commercialStage(text);
+  if (!stage) return null;
+  const list = names(text);
+  if (!list.length) return null;
+  const nowIso = now.toISOString();
+  const today = new Date(now.getTime() - 3 * 3600_000).toISOString().slice(0, 10);
+  const comp = companyOf(data, text);
+  const value = list.length === 1 ? (text.match(/R?\$\s*([\d.]+(?:,\d{1,2})?)/) || [])[1] : undefined;
+  const ops: any[] = (data.opportunities ||= []);
+  const res: CommercialResult = { stage, items: [], doneTasks: [], undo: { kind: "commercial", title: "", created: [], moved: [], done: [] } };
+
+  for (const name of list) {
+    const key = nrm(name);
+    const found = ops.find((o) => { const k = nrm(o.name || ""); return k === key || (key.length >= 4 && (k.includes(key) || key.includes(k)) && k.length >= 4); });
+    if (found) {
+      const prev = found.status || "Novo contato";
+      res.undo.moved.push({ id: found.id, prev });
+      found.status = stage;
+      found.updatedAt = nowIso;
+      if (value && !Number(found.value)) found.value = Math.max(0, Number(value.replace(/\./g, "").replace(",", ".")) || 0);
+      found.notes = `${found.notes ? found.notes + "\n" : ""}${today.split("-").reverse().join("/")}: ${stage} (Telegram)`;
+      res.items.push({ id: found.id, name: found.name, created: false, prev });
+    } else {
+      const id = newId();
+      ops.push({
+        id, name: name.slice(0, 110), companyId: comp, contact: "", service: "",
+        value: value ? Math.max(0, Number(value.replace(/\./g, "").replace(",", ".")) || 0) : 0,
+        nextContact: stage === "Proposta enviada" ? new Date(Date.parse(today) + 3 * 86400_000).toISOString().slice(0, 10) : "",
+        status: stage, notes: `Criada pelo Telegram: "${text.slice(0, 300)}"`, created: nowIso, updatedAt: nowIso,
+      });
+      res.undo.created.push(id);
+      res.items.push({ id, name, created: true });
+    }
+    // Lembretes de "mandar/enviar orçamento" deste nome ficam concluídos
+    if (stage !== "Novo contato") {
+      const first = key.split(/\s+/).find((w) => w.length >= 3 && !["esposa", "marido", "doutora", "doutor", "dra", "dr"].includes(w)) || key;
+      for (const t of data.tasks || []) {
+        if (t.status === "Concluído") continue;
+        const tl = nrm(t.title || "");
+        const isQuoteTask = /\b(mandar|enviar|envia|manda|cobrar)\b.*\b(orcamento|proposta)\b|\b(orcamento|proposta)\b.*\b(mandar|enviar)\b|^enviar orcamento:/.test(tl) || (t.tags || []).includes("orçamento-pronto");
+        if (isQuoteTask && new RegExp(`\\b${first.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`).test(tl) && !res.undo.done.includes(t.id)) {
+          t.status = "Concluído";
+          t.updatedAt = nowIso;
+          t.notes = `${t.notes ? t.notes + "\n" : ""}Concluída pelo Telegram (${stage}).`;
+          res.undo.done.push(t.id);
+          res.doneTasks.push({ id: t.id, title: t.title });
+        }
+      }
+    }
+  }
+  res.undo.title = `${res.items.map((i) => i.name).join(", ")} → ${stage}`;
+  return res;
+}
+
+/** Desfaz o último aviso comercial. */
+function commercialUndo(data: any, u: CommercialResult["undo"]) {
+  data.opportunities = (data.opportunities || []).filter((o: any) => !u.created.includes(o.id));
+  for (const m of u.moved) { const o = (data.opportunities || []).find((x: any) => x.id === m.id); if (o) o.status = m.prev; }
+  for (const id of u.done) { const t = (data.tasks || []).find((x: any) => x.id === id); if (t) t.status = "A fazer"; }
+}
+
 /* ======== bot ======== */
 const TOKEN = Deno.env.get("TELEGRAM_BOT_TOKEN") ?? "";
 const SELF_URL = `${Deno.env.get("SUPABASE_URL")}/functions/v1/ozzy-telegram`;
@@ -215,6 +368,13 @@ function agenda(data: any, days: number) {
   return out.length ? out.join("\n").trim() : (days <= 1 ? "✅ Nada para hoje e nada atrasado." : "✅ Semana livre: nada com prazo nos próximos 7 dias.");
 }
 
+function commercialReply(cr: NonNullable<ReturnType<typeof commercialUpdate>>) {
+  const items = cr.items.map((i) => `• ${esc(i.name)}${i.created ? "" : ` <i>(${esc(i.prev || "")} → ${esc(cr.stage)})</i>`}`).join("\n");
+  const done = cr.doneTasks.length ? `\n\n☑️ Concluí ${cr.doneTasks.length === 1 ? "o lembrete" : "os lembretes"}:\n${cr.doneTasks.map((t) => `• ${esc(t.title)}`).join("\n")}` : "";
+  const follow = cr.stage === "Proposta enviada" && cr.items.some((i) => i.created) ? "\n📅 Retorno marcado para daqui a 3 dias (aparece no e-mail)." : "";
+  return `💼 <b>Comercial: ${esc(cr.stage)}</b>\n${items}${follow}${done}\n\n<i>Errado? /desfazer</i>`;
+}
+
 const HELP = `Me manda a tarefa do jeito que você falaria:
 • <i>amanhã finalizar roteiro da Avvistare</i>
 • <i>sexta 15h gravação na WR</i> (com hora vira compromisso)
@@ -226,6 +386,11 @@ Datas: hoje, amanhã, sexta, dia 10, 10/12, 5 de janeiro, semana que vem.
 
 💡 <b>Referência:</b> mande o link (Instagram, TikTok…) e, se quiser, uma frase. Eu guardo como atividade e te lembro.
 📌 <b>Orçamento pronto:</b> cole o orçamento e diga quando lembrar, ex.: <i>me lembra de enviar pra Raquel amanhã às 10h</i> + o orçamento.
+💼 <b>Comercial:</b> me conta o que aconteceu e eu coloco no Kanban:
+• <i>enviei o orçamento da Raquel e do Joab</i> → Proposta enviada
+• <i>a Ótica Visão está em prospecção</i> → Novo contato
+• <i>negociando com a WR</i> → Negociação
+• <i>entrou cliente novo: Padaria Central</i> → Fechado
 
 /hoje · o que vence hoje e o que está atrasado
 /semana · próximos 7 dias
@@ -254,8 +419,18 @@ Deno.serve(async (req) => {
     if (!ok) return new Response("forbidden", { status: 403 });
     const w = await loadWorkspace();
     const chatId = w.data?.settings?.telegram?.chatId;
-    if (!chatId) return new Response("telegram não ligado", { status: 409 });
     const body = await req.json().catch(() => ({}));
+    // O agente também pode lançar avisos comerciais: { action: "comercial", text: "enviei o orçamento da Raquel" }
+    if (body.action === "comercial") {
+      const data = w.data || {};
+      const cr = commercialUpdate(data, String(body.text || "").slice(0, 500), () => crypto.randomUUID());
+      if (!cr) return new Response(JSON.stringify({ ok: false, erro: "não reconheci como aviso comercial" }), { status: 422, headers: { "Content-Type": "application/json" } });
+      ((data.settings ||= {}).telegram ||= {}).last = cr.undo;
+      await saveWorkspace(w.owner_id, data);
+      if (chatId) await say(chatId, commercialReply(cr));
+      return new Response(JSON.stringify({ ok: true, etapa: cr.stage, itens: cr.items, concluidas: cr.doneTasks }), { headers: { "Content-Type": "application/json; charset=utf-8" } });
+    }
+    if (!chatId) return new Response("telegram não ligado", { status: 409 });
     const txt = String(body.text || "").slice(0, 4000);
     if (!txt) return new Response("vazio", { status: 400 });
     const r = await tg("sendMessage", { chat_id: chatId, text: txt, parse_mode: body.html ? "HTML" : undefined, disable_web_page_preview: true });
@@ -292,8 +467,15 @@ Deno.serve(async (req) => {
     if (cmd === "/hoje") { await say(chat, agenda(data, 0)); return new Response("ok"); }
     if (cmd === "/semana") { await say(chat, agenda(data, 7)); return new Response("ok"); }
     if (cmd === "/desfazer") {
-      const last = tgset.last as { kind: string; id: string; title: string } | undefined;
+      const last = tgset.last as any;
       if (!last) { await say(chat, "Não tem nada para desfazer."); return new Response("ok"); }
+      if (last.kind === "commercial") {
+        commercialUndo(data, last);
+        delete tgset.last;
+        await saveWorkspace(w.owner_id, data);
+        await say(chat, `↩️ Desfiz no Comercial: <b>${esc(last.title)}</b>`);
+        return new Response("ok");
+      }
       const key = last.kind === "event" ? "events" : "tasks";
       data[key] = (data[key] || []).filter((x: any) => x.id !== last.id);
       delete tgset.last;
@@ -302,6 +484,18 @@ Deno.serve(async (req) => {
       return new Response("ok");
     }
     const clients: Client[] = (data.clients || []).map((c: any) => ({ id: c.id, name: c.name, companyId: c.companyId }));
+
+    // 0) Aviso comercial ("enviei o orçamento da Raquel", "entrou cliente novo X", "X em prospecção") -> Kanban Comercial.
+    //    Orçamento colado inteiro (com "Total") segue para o passo 1.
+    if (!/\btotal\b/i.test(text) && !/https?:\/\//i.test(text)) {
+      const cr = commercialUpdate(data, text, () => crypto.randomUUID());
+      if (cr) {
+        tgset.last = cr.undo;
+        await saveWorkspace(w.owner_id, data);
+        await say(chat, commercialReply(cr));
+        return new Response("ok");
+      }
+    }
 
     // 1) Orçamento já montado (no app do Claude) + quando lembrar de enviar.
     //    Ex.: "me lembra de enviar pra Raquel amanhã às 10h" + o orçamento colado (com "Total").

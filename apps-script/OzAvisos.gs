@@ -8,8 +8,11 @@
  *    "Ozzy" do Google Agenda, com lembrete no celular e por e-mail
  *    (postagens e prioridade alta avisam no dia anterior).
  *
+ * Emojis: o GmailApp quebra os "grandes" (🟠, 💡) e eles chegavam como "������".
+ * Por isso o assunto usa só emojis simples e o HTML passa por emojiParaHtml().
+ *
  * Configuração (uma vez):
- *  - Configurações do projeto (⚙) > Propriedades do script > adicionar
+ *  - Configurações do projeto (engrenagem) > Propriedades do script > adicionar
  *    OZ_TOKEN = conteúdo do arquivo token-avisos.txt (fica só no seu PC).
  *  - Rodar a função instalar() e autorizar Gmail e Agenda.
  *  - Para testar na hora: rodar enviarAgora() e sincronizarAgenda().
@@ -82,7 +85,7 @@ function sincronizarAgenda() {
   (data.tasks || []).filter(t => t.due && t.status !== 'Concluído' && inWindow(t.due)).forEach(t => {
     const important = t.type === 'Programar postagem' || t.priority === 'Alta';
     const client = clientName(data, t.clientId);
-    const ev = cal.createAllDayEvent((important ? '⚑ ' : '') + t.title + (client ? ' · ' + client : ''), new Date(t.due + 'T00:00:00'),
+    const ev = cal.createAllDayEvent((important ? '\u{2691} ' : '') + t.title + (client ? ' · ' + client : ''), new Date(t.due + 'T00:00:00'),
       { description: `${t.type || 'Tarefa'} · ${t.status || 'A fazer'}${(t.tags || []).length ? '\nTags: ' + t.tags.join(', ') : ''}\n${OZ.appUrl}#tasks\n[ozzy]` });
     ev.removeAllReminders();
     if (important) { ev.addPopupReminder(9 * 60); ev.addEmailReminder(9 * 60); } // véspera, por volta das 15h
@@ -129,11 +132,11 @@ function enviarResumoDiario() {
     const priority = open.filter(t => t.due && t.due <= addDays(2) && (t.type === 'Programar postagem' || t.priority === 'Alta'))
       .sort((a, b) => a.due.localeCompare(b.due));
     urgent += priority.length;
-    sections.push(block('⚑ Prioridades (até depois de amanhã)', priority.map(t => [t.type === 'Programar postagem' ? 'Postagem' : 'Alta', '#ff5a00', line(t)]), 'Nenhuma postagem para programar ou tarefa urgente nos próximos 2 dias.'));
+    sections.push(block('\u{2691} Prioridades (até depois de amanhã)', priority.map(t => [t.type === 'Programar postagem' ? 'Postagem' : 'Alta', '#ff5a00', line(t)]), 'Nenhuma postagem para programar ou tarefa urgente nos próximos 2 dias.'));
     // Aprovações paradas
     const waiting = open.filter(t => t.status === 'Aguardando aprovação' && daysAgo(t.sentForApprovalAt || t.updatedAt || t.created) >= 2);
     urgent += waiting.length;
-    if (waiting.length) sections.push(block('⏳ Aprovações paradas', waiting.map(t => ['Cobrar', '#f8b85a', `${esc(t.title)} <span style="color:#8d8d92">· ${esc(clientName(data, t.clientId) || '')} · há ${daysAgo(t.sentForApprovalAt || t.updatedAt || t.created)} dias</span>`]), ''));
+    if (waiting.length) sections.push(block('\u{23F3} Aprovações paradas', waiting.map(t => ['Cobrar', '#f8b85a', `${esc(t.title)} <span style="color:#8d8d92">· ${esc(clientName(data, t.clientId) || '')} · há ${daysAgo(t.sentForApprovalAt || t.updatedAt || t.created)} dias</span>`]), ''));
     const dated = open.filter(t => t.due && !priority.includes(t));
     const allLate = open.filter(t => t.due && t.due < today).sort((a, b) => a.due.localeCompare(b.due));
     const allToday = open.filter(t => t.due === today);
@@ -157,10 +160,10 @@ function enviarResumoDiario() {
       .sort((a, b) => String(a.created || '').localeCompare(String(b.created || '')));
     if (refs.length) {
       const refLine = t => {
-        const links = (t.attachments || []).map(a => `<a href="${esc(a.url)}" style="color:#ff8845;text-decoration:none">${esc(a.name || 'link')} ↗</a>`).join(' · ');
+        const links = (t.attachments || []).map(a => `<a href="${esc(a.url)}" style="color:#ff8845;text-decoration:none">${esc(a.name || 'link')} \u{2197}</a>`).join(' · ');
         return `${esc(t.title.replace(/^Referência:\s*/, ''))} <span style="color:#8d8d92">· guardada ${ago(t.created)}</span>${links ? '<br>' + links : ''}`;
       };
-      sections.push(block('💡 Referências salvas para conteúdo', refs.slice(0, 6).map(t => ['Ideia', '#ff8845', refLine(t)])
+      sections.push(block('\u{1F4A1} Referências salvas para conteúdo', refs.slice(0, 6).map(t => ['Ideia', '#ff8845', refLine(t)])
         .concat(refs.length > 6 ? [['+', '#ff8845', `e mais ${refs.length - 6} no Ozzy`]] : []), ''));
     }
   }
@@ -194,10 +197,11 @@ function enviarResumoDiario() {
   let subject;
   if (alerts.length) {
     const first = alerts[0][1];
-    const icon = alerts[0][0] === 0 ? '🔴' : alerts[0][0] === 1 ? '🟠' : '🟡';
+    // Só emojis "pequenos" no assunto (o GmailApp quebra os grandes, como 🟠): atrasada ⛔ · hoje ⏰ · amanhã/cobrar ⚠️
+    const icon = alerts[0][0] === 0 ? '\u{26D4}' : alerts[0][0] === 1 ? '\u{23F0}' : '\u{26A0}\u{FE0F}';
     subject = `${icon} ${first}${alerts.length > 1 ? ` (+${alerts.length - 1})` : ''}`;
   } else {
-    subject = `✅ Ozzy ${dateLabel}: tudo em dia`;
+    subject = `\u{2705} Ozzy ${dateLabel}: tudo em dia`;
   }
   const colors = ['#e76b70', '#ff5a00', '#f8b85a', '#f8b85a'];
   const topBox = alerts.length
@@ -212,7 +216,7 @@ function enviarResumoDiario() {
       <p style="text-align:center;margin:26px 0 0"><a href="${OZ.appUrl}" style="background:#ff5a00;color:#fff;text-decoration:none;padding:12px 20px;border-radius:10px;font-weight:700;font-size:14px">Abrir o Ozzy</a></p>
       <p style="color:#6c6c72;font-size:11px;text-align:center;margin-top:22px">Você recebe este e-mail porque ligou os avisos no Ozzy. Para mudar o que aparece, vá em Configurações > Avisos por e-mail.</p>
     </div></div>`;
-  GmailApp.sendEmail(to, subject, 'Abra este e-mail em um leitor com HTML.', { htmlBody: html, name: 'Ozzy' });
+  GmailApp.sendEmail(to, semEmojiGrande(subject), 'Abra este e-mail em um leitor com HTML.', { htmlBody: emojiParaHtml(html), name: 'Ozzy' });
 }
 
 /* ---------- Em alta ---------- */
@@ -258,6 +262,10 @@ function block(title, rows, emptyText) {
     : `<tr><td style="color:#8d8d92;font-size:13px;padding:4px 0">${emptyText}</td></tr>`;
   return `<div style="background:#151516;border:1px solid #29292c;border-radius:16px;padding:20px 22px;margin-bottom:14px"><h2 style="margin:0 0 10px;font-size:16px">${title}</h2><table style="border-collapse:collapse;width:100%">${body}</table></div>`;
 }
+// O GmailApp estraga emojis fora do plano básico do Unicode (🟠, 💡, 🔥...): viram "������" no Gmail.
+// No HTML eles vão como entidade (&#x1F4A1;), que sempre aparece certo; no assunto, saem.
+function emojiParaHtml(s) { return String(s).replace(/[\u{10000}-\u{10FFFF}]/gu, c => '&#x' + c.codePointAt(0).toString(16).toUpperCase() + ';'); }
+function semEmojiGrande(s) { return String(s).replace(/[\u{10000}-\u{10FFFF}]\u{FE0F}?/gu, '').replace(/\s{2,}/g, ' ').trim(); }
 function clientName(data, id) { const c = (data.clients || []).find(x => x.id === id); return c ? c.name : ''; }
 function daysAgo(iso) { return iso ? Math.floor((Date.now() - new Date(iso).getTime()) / 86400000) : 0; }
 function fmt(d) { const [y, m, dd] = String(d).split('-'); return dd && m ? `${dd}/${m}` : String(d); }

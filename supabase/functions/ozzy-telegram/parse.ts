@@ -46,7 +46,8 @@ export function todayRecife(now = new Date()): Date {
 const addDays = (d: Date, n: number) => new Date(d.getTime() + n * 86400_000);
 
 export function parseMessage(raw: string, clients: Client[], now = new Date()): Parsed {
-  let text = " " + raw.trim().replace(/\s+/g, " ") + " ";
+  // Aspas soltas do ditado do teclado ("R” aquel") saem do título
+  let text = " " + raw.trim().replace(/[“”"]/g, "").replace(/\s+/g, " ") + " ";
   let low = text.toLowerCase();
   const today = todayRecife(now);
   let date = "", time = "";

@@ -6,6 +6,7 @@
 
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { parseMessage, fmtDate, todayRecife, type Client } from "./parse.ts";
+import { commercialUpdate, commercialUndo } from "./commercial.ts";
 
 const TOKEN = Deno.env.get("TELEGRAM_BOT_TOKEN") ?? "";
 const SELF_URL = `${Deno.env.get("SUPABASE_URL")}/functions/v1/ozzy-telegram`;
@@ -64,6 +65,13 @@ function agenda(data: any, days: number) {
   return out.length ? out.join("\n").trim() : (days <= 1 ? "✅ Nada para hoje e nada atrasado." : "✅ Semana livre: nada com prazo nos próximos 7 dias.");
 }
 
+function commercialReply(cr: NonNullable<ReturnType<typeof commercialUpdate>>) {
+  const items = cr.items.map((i) => `• ${esc(i.name)}${i.created ? "" : ` <i>(${esc(i.prev || "")} → ${esc(cr.stage)})</i>`}`).join("\n");
+  const done = cr.doneTasks.length ? `\n\n☑️ Concluí ${cr.doneTasks.length === 1 ? "o lembrete" : "os lembretes"}:\n${cr.doneTasks.map((t) => `• ${esc(t.title)}`).join("\n")}` : "";
+  const follow = cr.stage === "Proposta enviada" && cr.items.some((i) => i.created) ? "\n📅 Retorno marcado para daqui a 3 dias (aparece no e-mail)." : "";
+  return `💼 <b>Comercial: ${esc(cr.stage)}</b>\n${items}${follow}${done}\n\n<i>Errado? /desfazer</i>`;
+}
+
 const HELP = `Me manda a tarefa do jeito que você falaria:
 • <i>amanhã finalizar roteiro da Avvistare</i>
 • <i>sexta 15h gravação na WR</i> (com hora vira compromisso)
@@ -75,6 +83,11 @@ Datas: hoje, amanhã, sexta, dia 10, 10/12, 5 de janeiro, semana que vem.
 
 💡 <b>Referência:</b> mande o link (Instagram, TikTok…) e, se quiser, uma frase. Eu guardo como atividade e te lembro.
 📌 <b>Orçamento pronto:</b> cole o orçamento e diga quando lembrar, ex.: <i>me lembra de enviar pra Raquel amanhã às 10h</i> + o orçamento.
+💼 <b>Comercial:</b> me conta o que aconteceu e eu coloco no Kanban:
+• <i>enviei o orçamento da Raquel e do Joab</i> → Proposta enviada
+• <i>a Ótica Visão está em prospecção</i> → Novo contato
+• <i>negociando com a WR</i> → Negociação
+• <i>entrou cliente novo: Padaria Central</i> → Fechado
 
 /hoje · o que vence hoje e o que está atrasado
 /semana · próximos 7 dias
@@ -103,8 +116,18 @@ Deno.serve(async (req) => {
     if (!ok) return new Response("forbidden", { status: 403 });
     const w = await loadWorkspace();
     const chatId = w.data?.settings?.telegram?.chatId;
-    if (!chatId) return new Response("telegram não ligado", { status: 409 });
     const body = await req.json().catch(() => ({}));
+    // O agente também pode lançar avisos comerciais: { action: "comercial", text: "enviei o orçamento da Raquel" }
+    if (body.action === "comercial") {
+      const data = w.data || {};
+      const cr = commercialUpdate(data, String(body.text || "").slice(0, 500), () => crypto.randomUUID());
+      if (!cr) return new Response(JSON.stringify({ ok: false, erro: "não reconheci como aviso comercial" }), { status: 422, headers: { "Content-Type": "application/json" } });
+      ((data.settings ||= {}).telegram ||= {}).last = cr.undo;
+      await saveWorkspace(w.owner_id, data);
+      if (chatId) await say(chatId, commercialReply(cr));
+      return new Response(JSON.stringify({ ok: true, etapa: cr.stage, itens: cr.items, concluidas: cr.doneTasks }), { headers: { "Content-Type": "application/json; charset=utf-8" } });
+    }
+    if (!chatId) return new Response("telegram não ligado", { status: 409 });
     const txt = String(body.text || "").slice(0, 4000);
     if (!txt) return new Response("vazio", { status: 400 });
     const r = await tg("sendMessage", { chat_id: chatId, text: txt, parse_mode: body.html ? "HTML" : undefined, disable_web_page_preview: true });
@@ -141,8 +164,15 @@ Deno.serve(async (req) => {
     if (cmd === "/hoje") { await say(chat, agenda(data, 0)); return new Response("ok"); }
     if (cmd === "/semana") { await say(chat, agenda(data, 7)); return new Response("ok"); }
     if (cmd === "/desfazer") {
-      const last = tgset.last as { kind: string; id: string; title: string } | undefined;
+      const last = tgset.last as any;
       if (!last) { await say(chat, "Não tem nada para desfazer."); return new Response("ok"); }
+      if (last.kind === "commercial") {
+        commercialUndo(data, last);
+        delete tgset.last;
+        await saveWorkspace(w.owner_id, data);
+        await say(chat, `↩️ Desfiz no Comercial: <b>${esc(last.title)}</b>`);
+        return new Response("ok");
+      }
       const key = last.kind === "event" ? "events" : "tasks";
       data[key] = (data[key] || []).filter((x: any) => x.id !== last.id);
       delete tgset.last;
@@ -151,6 +181,18 @@ Deno.serve(async (req) => {
       return new Response("ok");
     }
     const clients: Client[] = (data.clients || []).map((c: any) => ({ id: c.id, name: c.name, companyId: c.companyId }));
+
+    // 0) Aviso comercial ("enviei o orçamento da Raquel", "entrou cliente novo X", "X em prospecção") -> Kanban Comercial.
+    //    Orçamento colado inteiro (com "Total") segue para o passo 1.
+    if (!/\btotal\b/i.test(text) && !/https?:\/\//i.test(text)) {
+      const cr = commercialUpdate(data, text, () => crypto.randomUUID());
+      if (cr) {
+        tgset.last = cr.undo;
+        await saveWorkspace(w.owner_id, data);
+        await say(chat, commercialReply(cr));
+        return new Response("ok");
+      }
+    }
 
     // 1) Orçamento já montado (no app do Claude) + quando lembrar de enviar.
     //    Ex.: "me lembra de enviar pra Raquel amanhã às 10h" + o orçamento colado (com "Total").
