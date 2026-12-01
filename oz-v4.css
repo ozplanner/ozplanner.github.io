@@ -263,3 +263,31 @@ html[data-theme="light"] .ozzy-fab{background:#fffdf8;color:#1c1b19}
 :root:not([data-theme="light"]) .metric,
 :root:not([data-theme="light"]) .panel,
 :root:not([data-theme="light"]) .data-card{background:rgba(22,20,19,.82);border-color:rgba(255,255,255,.075);box-shadow:inset 0 1px 0 rgba(255,255,255,.035)}
+
+/* ===================== v7 — fundo com textura (01/12) ===================== */
+:root:not([data-theme="light"]) body,
+:root:not([data-theme="light"]) .login-overlay{
+  background:
+    radial-gradient(1000px 640px at 92% -8%, rgba(255,88,12,.26), transparent 60%),
+    radial-gradient(760px 520px at -6% 104%, rgba(255,88,12,.15), transparent 62%),
+    radial-gradient(900px 600px at 55% 45%, rgba(255,110,30,.05), transparent 70%),
+    linear-gradient(160deg,#160f0b 0%,#0c0a09 45%,#080707 100%);
+  background-attachment:fixed;
+}
+/* grade de pontos fina, mais visível perto do brilho */
+:root:not([data-theme="light"]) body:after{
+  content:"";position:fixed;inset:0;z-index:0;pointer-events:none;
+  background-image:radial-gradient(rgba(255,255,255,.085) 1px, transparent 1.2px);
+  background-size:22px 22px;
+  -webkit-mask-image:radial-gradient(1200px 800px at 80% 10%, #000 0%, rgba(0,0,0,.55) 45%, rgba(0,0,0,.25) 100%);
+  mask-image:radial-gradient(1200px 800px at 80% 10%, #000 0%, rgba(0,0,0,.55) 45%, rgba(0,0,0,.25) 100%);
+}
+/* granulado de filme mais presente */
+:root:not([data-theme="light"]) body:before{opacity:.11;mix-blend-mode:soft-light}
+/* deixa o fundo aparecer um pouco através dos painéis */
+:root:not([data-theme="light"]) .sidebar{background:rgba(14,11,9,.55)}
+:root:not([data-theme="light"]) .metric,
+:root:not([data-theme="light"]) .panel,
+:root:not([data-theme="light"]) .data-card{background:rgba(24,20,18,.68);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border-color:rgba(255,255,255,.08)}
+:root:not([data-theme="light"]) .topbar{background:rgba(14,10,8,.42)}
+:root:not([data-theme="light"]) .empty{background:rgba(20,17,15,.55);border-color:rgba(255,255,255,.09)}
