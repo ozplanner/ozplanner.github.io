@@ -8,7 +8,7 @@
   const demo=$('#demo-login');
   const overlay=$('#login-overlay');
   const initial={companies:[{id:'komunica',name:'Komunica Mais',color:'#5776ec',archived:false},{id:'sozza',name:'SOZZA STUDIO',color:'#ff5a00',archived:false}],clients:[],batches:[],tasks:[],events:[]};
-  let client=null,user=null,mode='demo',saveQueue=Promise.resolve();
+  let client=null,user=null,mode='demo',saveQueue=Promise.resolve(),lastUpdated='';
 
   function dispatch(data){overlay.classList.add('hidden');window.dispatchEvent(new CustomEvent('oz-ready',{detail:{mode,user,data}}));}
   function errorMessage(error){console.error('[Ozzy]',error);msg.textContent=error?.message||'Não foi possível conectar. Confira a configuração do Supabase e tente novamente.';login.disabled=false;}
@@ -21,10 +21,10 @@
       const {data:permission,error:permissionError}=await client.rpc('oz_email_allowed');
       if(permissionError)throw new Error('Permissões ainda não configuradas. Execute o arquivo database.sql no Supabase.');
       if(!permission)throw new Error('Seu Gmail ainda não está autorizado. Inclua o endereço na tabela oz_allowed_emails pelo editor SQL do Supabase.');
-      let {data:workspace,error}=await client.from('oz_workspaces').select('data').eq('owner_id',sessionUser.id).maybeSingle();
+      let {data:workspace,error}=await client.from('oz_workspaces').select('data,updated_at').eq('owner_id',sessionUser.id).maybeSingle();
       if(error)throw error;
       if(!workspace){const created=await client.from('oz_workspaces').insert({owner_id:sessionUser.id,data:initial}).select('data').single();if(created.error)throw created.error;workspace=created.data;}
-      mode='cloud';dispatch(workspace.data);
+      lastUpdated=workspace.updated_at||'';mode='cloud';dispatch(workspace.data);
     }catch(error){errorMessage(error)}
   }
   async function signIn(){
@@ -41,11 +41,25 @@
     if(mode!=='cloud'||!user||!client)return;
     const copy=structuredClone(data);
     saveQueue=saveQueue.then(async()=>{
-      const {error}=await client.from('oz_workspaces').upsert({owner_id:user.id,data:copy,updated_at:new Date().toISOString()},{onConflict:'owner_id'});
+      const stamp=new Date().toISOString();
+      const {error}=await client.from('oz_workspaces').upsert({owner_id:user.id,data:copy,updated_at:stamp},{onConflict:'owner_id'});
+      if(!error)lastUpdated=stamp;
       if(error)throw error;
     }).catch(error=>{console.error('Falha ao salvar no Supabase:',error);announce('Erro de sincronização! Exporte um backup e confira sua conexão.');});
     return saveQueue;
   }
+  async function refreshIfChanged(){
+    if(mode!=='cloud'||!user||!client||document.visibilityState!=='visible')return;
+    try{
+      await saveQueue;
+      const {data:w,error}=await client.from('oz_workspaces').select('data,updated_at').eq('owner_id',user.id).maybeSingle();
+      if(error||!w||!w.updated_at||!lastUpdated)return;
+      if(new Date(w.updated_at)>new Date(lastUpdated)){lastUpdated=w.updated_at;window.dispatchEvent(new CustomEvent('oz-remote',{detail:{data:w.data}}));}
+    }catch(e){console.warn('[Ozzy] refresh',e)}
+  }
+  document.addEventListener('visibilitychange',refreshIfChanged);
+  window.addEventListener('focus',refreshIfChanged);
+  setInterval(refreshIfChanged,60000);
   window.OZCloud={save,signIn,signOut,get mode(){return mode},get client(){return mode==='cloud'?client:null},get user(){return user}};
   login.addEventListener('click',signIn);
   demo.addEventListener('click',()=>{mode='demo';user=null;dispatch(null)});
