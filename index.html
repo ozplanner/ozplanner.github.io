@@ -1,12 +1,11 @@
 <!doctype html>
-<html lang="pt-BR" data-theme="dark"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#0a0a0a" id="browser-theme-color"><meta name="description" content="OZ PLANNER — Central de Produção"><title>OZ PLANNER — Central de Produção</title><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet"><script>(function(){try{var t=localStorage.getItem('oz-planner-theme');if(t==='light')document.documentElement.setAttribute('data-theme','light')}catch(e){}})();</script><link rel="icon" type="image/png" href="assets/oz-logo.png"><link rel="stylesheet" href="style.css?v=4"><link rel="stylesheet" href="oz-v4.css?v=4.2"></head>
+<html lang="pt-BR" data-theme="dark"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#0a0a0a" id="browser-theme-color"><meta name="description" content="Ozzy"><title>Ozzy</title><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet"><script>(function(){try{var t=localStorage.getItem('oz-planner-theme');if(t==='light')document.documentElement.setAttribute('data-theme','light')}catch(e){}})();</script><link rel="icon" href="assets/ozzy-icon.svg" type="image/svg+xml"><link rel="stylesheet" href="style.css?v=4"><link rel="stylesheet" href="oz-v4.css?v=5"></head>
 <body>
 <div id="progress" class="scroll-progress"></div>
-<section class="login-overlay" id="login-overlay" aria-label="Acesso ao OZ PLANNER">
+<section class="login-overlay" id="login-overlay" aria-label="Acesso ao Ozzy">
  <div class="login-glow" aria-hidden="true"></div>
  <div class="login-card">
-   <img class="login-logo" src="assets/oz-logo.png" alt="OZ PLANNER">
-   <p class="login-kicker">CENTRAL DE PRODUÇÃO</p>
+   <div class="ozzy-brand login-brand"><span class="ozzy-word">Ozzy<i>.</i></span><span class="ozzy-sub">sua central de produção</span></div>
    <h1>Organize sua produção em um só lugar.</h1>
    <p class="login-description" id="login-message">Conecte sua conta Google para acompanhar empresas, clientes, lotes, entregas e prazos com segurança.</p>
    <button type="button" class="google-login" id="google-login"><svg width="21" height="21" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.3 5.48-4.88 7.18l7.73 6C44.31 38.03 46.98 31.89 46.98 24.55z"/><path fill="#FBBC05" d="M10.53 28.59A14.41 14.41 0 019.75 24c0-1.6.28-3.15.77-4.59l-7.98-6.2A23.94 23.94 0 000 24c0 3.87.93 7.5 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.92-2.13 15.89-5.8l-7.73-6C30.01 37.63 27.23 38.5 24 38.5c-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg> Entrar com Google</button>
@@ -17,15 +16,14 @@
 <div id="sidebar-backdrop" class="sidebar-backdrop"></div>
 <div class="shell">
 <aside id="sidebar" class="sidebar">
-  <a class="brand" href="#dashboard" data-nav="dashboard" aria-label="OZ PLANNER — Início"><div class="brand-mark"><img src="assets/oz-logo.png" alt="OZ PLANNER"></div><div class="brand-text brand-text-minimal"><small><span>CENTRAL DE</span><span>PRODUÇÃO</span></small></div></a>
+  <a class="brand ozzy-brand" href="#dashboard" data-nav="dashboard" aria-label="Ozzy — Início"><span class="ozzy-word">Ozzy<i>.</i></span><span class="ozzy-sub">sua central de produção</span></a>
   <div class="sidebar-block"><div class="sidebar-label">ESPAÇO DE TRABALHO</div><button id="org-picker" class="org-picker" aria-haspopup="true" aria-expanded="false"><span class="org-dot" id="selected-org-dot"></span><span class="org-copy"><strong id="selected-org-name">Todas as empresas</strong><small id="selected-org-sub">Visão consolidada</small></span><span class="chevron">⌄</span></button><div id="org-menu" class="org-menu hidden"></div></div>
   <nav class="nav" aria-label="Navegação principal"><div class="sidebar-label">MENU PRINCIPAL</div>
    <button class="nav-link active" data-page="dashboard"><span class="nav-icon">◫</span>Visão geral</button>
    <button class="nav-link" data-page="commercial"><span class="nav-icon">▣</span>Comercial</button>
    <button class="nav-link" data-page="leads"><span class="nav-icon">◉</span>Leads do site<span id="lead-badge" class="nav-badge hidden">0</span></button>
    <button class="nav-link" data-page="quotes"><span class="nav-icon">＄</span>Orçamentos</button>
-    <button class="nav-link" data-page="batches"><span class="nav-icon">▤</span>Lotes de produção</button>
-   <button class="nav-link" data-page="tasks"><span class="nav-icon">☷</span>Minhas tarefas</button>
+   <button class="nav-link" data-page="tasks"><span class="nav-icon">☷</span>Tarefas</button>
    <button class="nav-link" data-page="calendar"><span class="nav-icon">▦</span>Calendário</button>
    <div class="sidebar-label sidebar-label-space">GESTÃO</div>
    <button class="nav-link" data-page="clients"><span class="nav-icon">♙</span>Clientes</button>
@@ -34,11 +32,11 @@
   </nav>
   <div class="sidebar-bottom"><div class="local-note"><span class="live-dot"></span><div><b>Modo de demonstração</b><small>Salvo apenas neste navegador</small></div></div><div class="sidebar-profile"><span class="avatar">OZ</span><div><b id="current-user-label">Meu espaço</b><small id="current-mode-label">Modo demonstração</small></div><button type="button" class="logout-icon" id="logout-button" title="Sair da conta" aria-label="Sair da conta">↪</button></div></div>
 </aside>
-<div class="content-shell"><header class="topbar"><button id="menu-toggle" class="icon-button mobile-menu" aria-label="Abrir menu">☰</button><div class="breadcrumb"><span>OZ PLANNER</span><span class="crumb-sep">/</span><b id="breadcrumb-current">Visão geral</b></div><div class="topbar-actions"><span class="date-display" id="today-label"></span><button class="icon-button" id="top-create" aria-label="Criar novo lote" title="Novo lote">＋</button><span class="top-avatar">OZ</span></div></header>
+<div class="content-shell"><header class="topbar"><button id="menu-toggle" class="icon-button mobile-menu" aria-label="Abrir menu">☰</button><div class="breadcrumb"><span>Ozzy</span><span class="crumb-sep">/</span><b id="breadcrumb-current">Visão geral</b></div><div class="topbar-actions"><span class="date-display" id="today-label"></span><button class="icon-button" id="top-create" aria-label="Criar novo lote" title="Novo lote">＋</button><span class="top-avatar">OZ</span></div></header>
 <main class="workspace" id="workspace"><div class="page-header reveal visible"><div><p id="page-eyebrow" class="eyebrow">SEU ESPAÇO DE TRABALHO</p><h1 id="page-title">Visão geral<span class="orange-dot">.</span></h1><p id="page-subtitle" class="page-subtitle">Acompanhe tudo o que está acontecendo na sua produção.</p></div><div class="page-actions" id="page-actions"></div></div><div id="page-content"></div></main>
-<footer class="footer">OZ PLANNER <span>•</span> <span id="footer-mode">Verificando conexão...</span></footer></div></div>
-<div id="modal-layer" class="modal-layer hidden" aria-hidden="true"><div class="modal-backdrop" data-close="modal"></div><section class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title"><div class="modal-top"><div><p class="eyebrow">OZ PLANNER</p><h2 id="modal-title">Novo registro</h2></div><button class="icon-button" data-close="modal" aria-label="Fechar">×</button></div><div id="modal-content"></div></section></div>
+<footer class="footer">Ozzy <span>•</span> <span id="footer-mode">Verificando conexão...</span></footer></div></div>
+<div id="modal-layer" class="modal-layer hidden" aria-hidden="true"><div class="modal-backdrop" data-close="modal"></div><section class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title"><div class="modal-top"><div><p class="eyebrow">Ozzy</p><h2 id="modal-title">Novo registro</h2></div><button class="icon-button" data-close="modal" aria-label="Fechar">×</button></div><div id="modal-content"></div></section></div>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script>
 <script src="config.js" defer></script>
-<script src="oz-app-v4.js?v=4.2" defer></script>
-<script src="oz-cloud-v2.js?v=4" defer></script><script>if(/[?&]demo(=|&|$)/.test(location.search))document.getElementById('demo-login').classList.remove('hidden');</script></body></html>
+<script src="oz-app-v4.js?v=5" defer></script>
+<script src="oz-cloud-v2.js?v=5" defer></script><script>if(/[?&]demo(=|&|$)/.test(location.search))document.getElementById('demo-login').classList.remove('hidden');</script></body></html>

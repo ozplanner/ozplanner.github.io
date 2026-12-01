@@ -137,3 +137,98 @@ html[data-theme="light"] .wa-btn{background:#dff6e8;border-color:#a8e0bf;color:#
 
 /* Limpeza: aviso de modo e rodapé repetiam o que o perfil já mostra */
 .local-note,.footer{display:none!important}
+
+/* ===================== v5 — Ozzy ===================== */
+/* Marca */
+.ozzy-brand{display:flex;flex-direction:column;gap:2px;padding:4px 10px 26px;text-decoration:none}
+.ozzy-word{font-size:34px;font-weight:900;letter-spacing:-.06em;line-height:1;color:var(--text)}
+.ozzy-word i{color:var(--orange);font-style:normal}
+.ozzy-sub{font-size:10.5px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
+.login-brand{align-items:center;padding:0 0 18px}
+.login-brand .ozzy-word{font-size:56px}
+.login-brand .ozzy-sub{color:#ff8a45}
+/* Bug: menu de empresas transparente (cor inválida #ff5a00224) */
+.org-menu{background:#161618!important}
+html[data-theme="light"] .org-menu{background:#fffdf8!important}
+/* Bug: foto do perfil oval quando o e-mail é longo */
+.avatar,.top-avatar{flex:0 0 34px;aspect-ratio:1/1;min-width:34px;overflow:hidden}
+.avatar img,.top-avatar img{width:100%;height:100%;object-fit:cover;border-radius:50%}
+.sidebar-profile>div{min-width:0}
+.sidebar-profile b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* Filtros e alternância de visualização */
+.task-toolbar{display:grid;grid-template-columns:minmax(0,1fr) 200px 190px auto;gap:10px;align-items:center;margin-bottom:16px}
+.task-toolbar .field-control{width:100%}
+.view-toggle{display:inline-flex;border:1px solid var(--border);border-radius:10px;overflow:hidden;background:var(--card)}
+.view-toggle button{border:0;background:transparent;color:var(--muted);padding:9px 13px;font-size:12px;font-weight:700}
+.view-toggle button.active{background:#ff5a0022;color:#ff9a5c}
+/* Kanban */
+.kanban{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(250px,1fr);gap:12px;overflow-x:auto;padding-bottom:12px;align-items:start;scroll-snap-type:x proximity}
+.k-col{background:var(--card);border:1px solid var(--border);border-radius:14px;display:flex;flex-direction:column;max-height:calc(100vh - 230px);scroll-snap-align:start;transition:border-color .15s,background-color .15s}
+.k-col.drag-over{border-color:var(--orange);background:#ff5a000d}
+.k-col header{display:flex;justify-content:space-between;align-items:center;padding:12px 14px 8px;font-size:12px;letter-spacing:.04em;text-transform:uppercase}
+.k-col header span{background:#ffffff10;border-radius:999px;padding:2px 8px;font-size:11px;color:var(--muted)}
+.k-body{display:flex;flex-direction:column;gap:8px;padding:4px 10px 10px;overflow-y:auto}
+.k-card{background:var(--card2);border:1px solid var(--border);border-radius:11px;padding:11px 12px;cursor:grab;display:flex;flex-direction:column;gap:5px;transition:transform .16s var(--ease-out),border-color .15s,box-shadow .15s}
+.k-card:hover{border-color:#b65c2b}
+.k-card:active{cursor:grabbing}
+.k-card.dragging{opacity:.45;transform:scale(.97)}
+.k-card.high{box-shadow:inset 3px 0 var(--red)}
+.k-card b{font-size:13.5px;line-height:1.35}
+.k-card small{color:var(--muted);font-size:11.5px}
+.k-top{display:flex;justify-content:space-between;gap:6px}
+.k-type{font-size:10px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:#ff9a5c}
+.k-prio{font-size:10px;font-weight:800;color:var(--red)}
+.k-tags{display:flex;flex-wrap:wrap;gap:4px}
+.k-foot{display:flex;justify-content:space-between;font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
+.k-foot .late,.small-date.late{color:var(--red);font-weight:700}
+.k-add{border:1px dashed var(--border);background:transparent;color:var(--muted);border-radius:10px;padding:9px;font-size:12px;font-weight:700}
+.k-add:hover{border-color:var(--orange);color:#ff9a5c}
+.tag-chip{display:inline-flex;align-items:center;font-size:10.5px;font-weight:700;border-radius:999px;padding:2px 8px;background:hsl(var(--h) 60% 45% / .18);color:hsl(var(--h) 85% 72%)}
+html[data-theme="light"] .tag-chip{background:hsl(var(--h) 60% 50% / .14);color:hsl(var(--h) 60% 32%)}
+.approval-wait{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:4px;padding-top:7px;border-top:1px dashed var(--border);font-size:11px;color:var(--yellow)}
+.approval-wait.late{color:var(--red)}
+.approval-wait .wa-btn{padding:4px 8px;font-size:11px}
+.client-task-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px}
+/* Assistente Ozzy */
+.ozzy-fab{position:fixed;right:22px;bottom:22px;z-index:40;display:inline-flex;align-items:center;gap:9px;border:1px solid #ff5a0080;background:#1a120d;color:#fff;font-weight:800;padding:12px 18px;border-radius:999px;box-shadow:0 14px 34px #000a;transition:transform .16s var(--ease-out),background-color .2s}
+.ozzy-fab:hover{background:#26170e}
+.ozzy-fab:active{transform:scale(.96)}
+.ozzy-dot{width:9px;height:9px;border-radius:50%;background:var(--orange);box-shadow:0 0 0 4px #ff5a0030}
+.ozzy-panel{position:fixed;right:22px;bottom:80px;z-index:41;width:min(420px,calc(100vw - 28px));height:min(620px,calc(100vh - 110px));display:flex;flex-direction:column;background:var(--card);border:1px solid var(--border);border-radius:18px;box-shadow:0 24px 60px #000c;overflow:hidden;transform-origin:bottom right;animation:ozzy-in .2s var(--ease-out)}
+.ozzy-panel[hidden]{display:none}
+@keyframes ozzy-in{from{opacity:0;transform:scale(.96) translateY(6px)}to{opacity:1;transform:none}}
+.ozzy-panel header{display:flex;justify-content:space-between;align-items:center;padding:14px 16px;border-bottom:1px solid var(--border)}
+.ozzy-panel header b{font-size:16px}
+.ozzy-panel header small{display:block;color:var(--muted);font-size:11px}
+.ozzy-head-actions{display:flex;gap:6px}
+.ozzy-messages{flex:1;overflow-y:auto;padding:14px;display:flex;flex-direction:column;gap:10px}
+.ozzy-empty{color:var(--muted);font-size:13px;line-height:1.55}
+.ozzy-empty b{color:var(--text);font-size:14px}
+.ozzy-msg{max-width:88%;padding:10px 13px;border-radius:14px;font-size:13.5px;line-height:1.55;overflow-wrap:anywhere}
+.ozzy-msg.me{align-self:flex-end;background:#ff5a00;color:#fff;border-bottom-right-radius:4px}
+.ozzy-msg.bot{align-self:flex-start;background:var(--card2);border:1px solid var(--border);border-bottom-left-radius:4px}
+.ozzy-msg.bot a{color:#ff9a5c;text-decoration:underline}
+.ozzy-sources{display:flex;flex-wrap:wrap;gap:5px;margin-top:8px}
+.ozzy-sources a{font-size:10.5px;border:1px solid var(--border);border-radius:999px;padding:2px 8px;text-decoration:none!important}
+.ozzy-tasks{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:10px;padding-top:8px;border-top:1px dashed var(--border);font-size:12px}
+.ozzy-tasks .btn{margin-top:0}
+.typing{display:flex;gap:4px}
+.typing span{width:6px;height:6px;border-radius:50%;background:var(--muted);animation:ozzy-dot 1s infinite}
+.typing span:nth-child(2){animation-delay:.15s}
+.typing span:nth-child(3){animation-delay:.3s}
+@keyframes ozzy-dot{0%,80%,100%{opacity:.3}40%{opacity:1}}
+.ozzy-chips{display:flex;gap:6px;overflow-x:auto;padding:0 14px 10px}
+.ozzy-chips button{flex-shrink:0;border:1px solid var(--border);background:transparent;color:var(--muted);border-radius:999px;padding:6px 11px;font-size:11.5px;font-weight:600}
+.ozzy-chips button:hover{border-color:var(--orange);color:#ff9a5c}
+.ozzy-form{display:flex;gap:8px;padding:10px 12px 12px;border-top:1px solid var(--border)}
+.ozzy-form textarea{flex:1;resize:none;background:var(--card2);color:var(--text);border:1px solid var(--border);border-radius:10px;padding:9px 11px;font:inherit;font-size:13px;outline:none}
+.ozzy-form textarea:focus{border-color:#ff7a2c}
+.ozzy-form .btn{margin-top:0}
+html[data-theme="light"] .ozzy-fab{background:#fffdf8;color:#1c1b19}
+@media(max-width:980px){.task-toolbar{grid-template-columns:1fr 1fr}.task-toolbar .search-input{grid-column:1/-1}}
+@media(max-width:650px){.ozzy-panel{right:10px;bottom:74px;height:calc(100vh - 100px)}.ozzy-fab{right:14px;bottom:14px}.kanban{grid-auto-columns:84vw}}
+@media(prefers-reduced-motion:reduce){.ozzy-panel{animation:none}.typing span{animation:none}.k-card.dragging{transform:none}}
+.toast{bottom:84px!important}
+.kanban{grid-auto-columns:minmax(232px,1fr)}
+.ozzy-chips{scrollbar-width:none}
+.ozzy-chips::-webkit-scrollbar{display:none}

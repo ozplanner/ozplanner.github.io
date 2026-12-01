@@ -11,7 +11,7 @@
   let client=null,user=null,mode='demo',saveQueue=Promise.resolve();
 
   function dispatch(data){overlay.classList.add('hidden');window.dispatchEvent(new CustomEvent('oz-ready',{detail:{mode,user,data}}));}
-  function errorMessage(error){console.error('[OZ PLANNER]',error);msg.textContent=error?.message||'Não foi possível conectar. Confira a configuração do Supabase e tente novamente.';login.disabled=false;}
+  function errorMessage(error){console.error('[Ozzy]',error);msg.textContent=error?.message||'Não foi possível conectar. Confira a configuração do Supabase e tente novamente.';login.disabled=false;}
   function announce(text){const t=$('#toast');if(!t)return;t.textContent=text;t.classList.add('show');setTimeout(()=>t.classList.remove('show'),5500);}
   async function enterCloud(sessionUser){
     if(!client||!sessionUser)return;

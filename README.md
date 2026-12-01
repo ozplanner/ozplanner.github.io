@@ -1,6 +1,6 @@
-# OZ PLANNER — GitHub Pages + Supabase + Google
+# Ozzy — GitHub Pages + Supabase + Google
 
-Site em HTML/CSS/JavaScript, sem React e sem Lovable. A interface mantém a identidade da SOZZA, com o logo OZ PLANNER, efeito líquido no dashboard, animações e responsividade.
+Site em HTML/CSS/JavaScript, sem React e sem Lovable. A interface mantém a identidade da SOZZA, com o logo Ozzy, efeito líquido no dashboard, animações e responsividade.
 
 ## O que funciona
 
@@ -9,7 +9,7 @@ Site em HTML/CSS/JavaScript, sem React e sem Lovable. A interface mantém a iden
 - Dashboard, empresas, clientes, lotes mensais/avulsos, entregas, checklist, metas por lote, estágios, busca, filtros, calendário, prazos, backup JSON.
 - Upload de imagem de perfil em cada empresa: imagem reduzida antes de salvar no registro da empresa no Supabase.
 - Vários anexos por cliente, lote ou entrega: guarde links do Google Drive, um por linha, como `Contrato | https://drive.google.com/...`.
-- Os arquivos **permanecem no Google Drive**; somente seus links ficam no OZ PLANNER. Configure o acesso e o compartilhamento no próprio Drive.
+- Os arquivos **permanecem no Google Drive**; somente seus links ficam no Ozzy. Configure o acesso e o compartilhamento no próprio Drive.
 - Dados sincronizados em nuvem quando logado. Há também um modo demonstração separado e salvo apenas no navegador.
 
 ## Configuração necessária (uma vez)
@@ -34,7 +34,7 @@ Nesta versão, a autenticação e os registros são individuais: cada Gmail auto
 
 ## Anexos Drive: escolha de arquitetura
 
-O OZ PLANNER não solicita permissão para ler nem escrever no Google Drive. Não é preciso conectar seu Drive à plataforma. Basta criar ou compartilhar uma pasta/arquivo no seu Drive, copiar o link e cadastrá-lo no lote ou na entrega. Isso economiza armazenamento, é mais simples de manter e reduz escopos sensíveis. Upload direto no Drive a partir do OZ PLANNER exigiria integração à Drive API e autorizações OAuth adicionais.
+O Ozzy não solicita permissão para ler nem escrever no Google Drive. Não é preciso conectar seu Drive à plataforma. Basta criar ou compartilhar uma pasta/arquivo no seu Drive, copiar o link e cadastrá-lo no lote ou na entrega. Isso economiza armazenamento, é mais simples de manter e reduz escopos sensíveis. Upload direto no Drive a partir do Ozzy exigiria integração à Drive API e autorizações OAuth adicionais.
 
 ## Limitações importantes
 
