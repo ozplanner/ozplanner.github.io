@@ -93,9 +93,9 @@ ${description}
   const anthropic = new Anthropic({ apiKey });
   try {
     const response = await anthropic.messages.parse({
-      model: "claude-opus-5-5",
-      max_tokens: 16000,
-      output_config: { effort: "medium", format: zodOutputFormat(Suggestion) },
+      model: "claude-haiku-5-5",
+      max_tokens: 4000,
+      output_config: { format: zodOutputFormat(Suggestion) },
       system: SYSTEM,
       messages: [{ role: "user", content: userContent }],
     });

@@ -61,8 +61,8 @@ Deno.serve(async (req) => {
     let response: Anthropic.Message | null = null;
     for (let i = 0; i < 4; i++) {
       response = await anthropic.messages.create({
-        model: "claude-opus-5-5",
-        max_tokens: 16000,
+        model: "claude-sonnet-5-5",
+        max_tokens: 8000,
         output_config: { effort: "medium" },
         system,
         tools: [{ type: "web_search_20260209", name: "web_search", max_uses: 5, user_location: { type: "approximate", country: "BR", city: "Recife", region: "Pernambuco", timezone: "America/Recife" } }],
