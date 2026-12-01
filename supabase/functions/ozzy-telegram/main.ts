@@ -7,6 +7,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { parseMessage, fmtDate, todayRecife, type Client } from "./parse.ts";
 import { commercialUpdate, commercialUndo } from "./commercial.ts";
+import { isClientMessage, parseClientMessage, upsertClient, clientUndo } from "./clientes.ts";
 
 const TOKEN = Deno.env.get("TELEGRAM_BOT_TOKEN") ?? "";
 const SELF_URL = `${Deno.env.get("SUPABASE_URL")}/functions/v1/ozzy-telegram`;
@@ -39,8 +40,9 @@ async function saveWorkspace(owner: string, data: unknown) {
   if (error) throw error;
 }
 
+// A empresa escrita na mensagem ("Empresa: Komunica", "(sozza)") manda; sem ela, vale a empresa do cliente; senão, Sōzza.
 function companyId(data: any, hint: string, client?: any) {
-  if (client?.companyId) return client.companyId;
+  if (!hint && client?.companyId) return client.companyId;
   const comps = data.companies || [];
   const want = hint || "sozza";
   const c = comps.find((c: any) => c.id === want || c.name.toLowerCase().replace("ō", "o").includes(want.slice(0, 4)));
@@ -85,6 +87,14 @@ Datas: hoje, amanhã, sexta, dia 10, 10/12, 5 de janeiro, semana que vem.
 
 💡 <b>Referência:</b> mande o link (Instagram, TikTok…) e, se quiser, uma frase. Eu guardo como atividade e te lembro.
 📌 <b>Orçamento pronto:</b> cole o orçamento e diga quando lembrar, ex.: <i>me lembra de enviar pra Raquel amanhã às 10h</i> + o orçamento.
+👤 <b>Cliente novo:</b> comece com "novo cliente" e mande os dados, um por linha ou separados por vírgula:
+<i>novo cliente: Clínica Sorriso
+empresa: Komunica
+whatsapp: 81 99999-0000
+serviços: 8 reels por mês
+tipo: recorrente</i>
+(tipo: recorrente fica na lista; temporário sai 5 dias depois da entrega)
+🏢 <b>Empresa:</b> escreva "empresa: Komunica" ou "empresa: Sōzza" em qualquer mensagem e ela vai pra lá.
 💼 <b>Comercial:</b> me conta o que aconteceu e eu coloco no Kanban:
 • <i>enviei o orçamento da Raquel e do Joab</i> → Proposta enviada
 • <i>a Ótica Visão está em prospecção</i> → Novo contato
@@ -120,6 +130,36 @@ Deno.serve(async (req) => {
     const chatId = w.data?.settings?.telegram?.chatId;
     const body = await req.json().catch(() => ({}));
     // O agente também pode lançar avisos comerciais: { action: "comercial", text: "enviei o orçamento da Raquel" }
+    // Agente: cadastra/atualiza clientes em lote. { action: "clientes", clients: [{ name, company, contact, services, kind, notes }] }
+    if (body.action === "clientes") {
+      const data = w.data || {};
+      const list = Array.isArray(body.clients) ? body.clients.slice(0, 60) : [];
+      const out = list.filter((c: any) => String(c?.name || "").trim()).map((c: any) => {
+        const hint = /komunica/i.test(String(c.company || "")) ? "komunica" : "sozza";
+        const kind = c.kind === "Temporário" ? "Temporário" : c.kind === "Recorrente" ? "Recorrente" : "";
+        const r = upsertClient(data, { name: String(c.name).trim().slice(0, 110), companyHint: hint, contact: String(c.contact || "").slice(0, 160),
+          services: String(c.services || "").slice(0, 160), kind, contract: String(c.contract || ""), notes: c.notes ? [String(c.notes).slice(0, 500)] : [] },
+          companyId(data, hint), () => crypto.randomUUID());
+        return { id: r.id, name: r.name, empresa: r.companyId, tipo: r.kind, criado: r.created, mudou: r.changed };
+      });
+      await saveWorkspace(w.owner_id, data);
+      return new Response(JSON.stringify({ ok: true, clientes: out }), { headers: { "Content-Type": "application/json; charset=utf-8" } });
+    }
+    // Agente: corrige uma tarefa (só título, empresa, cliente, prioridade, prazo). { action: "editar-tarefa", id, patch: {...} }
+    if (body.action === "editar-tarefa") {
+      const data = w.data || {};
+      const t = (data.tasks || []).find((x: any) => x.id === body.id);
+      if (!t) return new Response(JSON.stringify({ ok: false, erro: "tarefa não encontrada" }), { status: 404 });
+      const p = body.patch || {};
+      if (typeof p.title === "string" && p.title.trim()) t.title = p.title.trim().slice(0, 140);
+      if (typeof p.companyId === "string" && (data.companies || []).some((c: any) => c.id === p.companyId)) t.companyId = p.companyId;
+      if (typeof p.clientId === "string") { const c = (data.clients || []).find((x: any) => x.id === p.clientId); t.clientId = c ? c.id : ""; if (c) t.companyId = c.companyId; }
+      if (["Alta", "Normal", "Baixa"].includes(p.priority)) t.priority = p.priority;
+      if (typeof p.due === "string" && /^(\d{4}-\d{2}-\d{2})?$/.test(p.due)) t.due = p.due;
+      t.updatedAt = new Date().toISOString();
+      await saveWorkspace(w.owner_id, data);
+      return new Response(JSON.stringify({ ok: true, tarefa: { id: t.id, title: t.title, companyId: t.companyId, clientId: t.clientId, priority: t.priority, due: t.due } }), { headers: { "Content-Type": "application/json; charset=utf-8" } });
+    }
     if (body.action === "desfazer-comercial") {
       const data = w.data || {};
       const last = data.settings?.telegram?.last;
@@ -184,6 +224,13 @@ Deno.serve(async (req) => {
         await say(chat, `↩️ Desfiz no Comercial: <b>${esc(last.title)}</b>`);
         return new Response("ok");
       }
+      if (last.kind === "client") {
+        clientUndo(data, last);
+        delete tgset.last;
+        await saveWorkspace(w.owner_id, data);
+        await say(chat, `↩️ Desfiz o ${esc(last.title)}.`);
+        return new Response("ok");
+      }
       const key = last.kind === "event" ? "events" : "tasks";
       data[key] = (data[key] || []).filter((x: any) => x.id !== last.id);
       delete tgset.last;
@@ -192,6 +239,28 @@ Deno.serve(async (req) => {
       return new Response("ok");
     }
     const clients: Client[] = (data.clients || []).map((c: any) => ({ id: c.id, name: c.name, companyId: c.companyId }));
+
+    // Cadastro de cliente: "novo cliente: X\nempresa: Komunica\nwhatsapp: ..." (vem antes do Comercial, que também fala "cliente novo")
+    if (isClientMessage(text)) {
+      const info = parseClientMessage(text);
+      if (!info) { await say(chat, `Me diga ao menos o nome. Ex.:\n<i>novo cliente: Clínica Sorriso\nempresa: Komunica\nwhatsapp: 81 99999-0000</i>`); return new Response("ok"); }
+      const comp = companyId(data, info.companyHint);
+      const r = upsertClient(data, info, comp, () => crypto.randomUUID());
+      tgset.last = r.undo;
+      await saveWorkspace(w.owner_id, data);
+      const c = (data.clients || []).find((x: any) => x.id === r.id) || {};
+      const compName = (data.companies || []).find((x: any) => x.id === comp)?.name || "";
+      const linhas = [
+        `🏢 ${esc(compName)} · ${r.kind === "Temporário" ? "Temporário (sai 5 dias depois da entrega)" : "Recorrente (fica na lista)"}`,
+        c.contact ? `📞 ${esc(c.contact)}` : "",
+        c.services ? `🧾 ${esc(c.services)}` : "",
+        c.notes && r.created ? `📝 ${esc(String(c.notes).replace(/\n/g, " · "))}` : "",
+      ].filter(Boolean).join("\n");
+      const head = r.created ? `👤 <b>Cliente cadastrado: ${esc(r.name)}</b>` : `👤 <b>${esc(r.name)} já existia, atualizei${r.changed.length ? ": " + esc(r.changed.join(", ")) : " (nada mudou)"}</b>`;
+      const falta = r.created && !info.companyHint ? `\n<i>Não vi a empresa, coloquei na ${esc(compName)}. Para trocar: /desfazer e mande de novo com "empresa: Komunica".</i>` : "";
+      await say(chat, `${head}\n${linhas}${falta}\n\n<i>Errado? /desfazer</i>`);
+      return new Response("ok");
+    }
 
     // 0) Aviso comercial ("enviei o orçamento da Raquel", "entrou cliente novo X", "X em prospecção") -> Kanban Comercial.
     //    Orçamento colado inteiro (com "Total") segue para o passo 1.
@@ -279,8 +348,17 @@ Deno.serve(async (req) => {
     if (text.startsWith("/")) { await say(chat, "Não conheço esse comando. /ajuda"); return new Response("ok"); }
 
     const p = parseMessage(text, clients);
-    const client = (data.clients || []).find((c: any) => c.id === p.clientId);
+    let client = (data.clients || []).find((c: any) => c.id === p.clientId);
     const comp = companyId(data, p.companyHint, client);
+    // Empresa escrita diferente da empresa do cliente: usa o cliente de mesmo nome nessa empresa, se houver; senão fica sem cliente.
+    let clientNote = "";
+    if (client && client.companyId !== comp) {
+      const same = (data.clients || []).find((c: any) => c.companyId === comp && !c.archived && c.name.trim().toLowerCase() === client.name.trim().toLowerCase());
+      if (!same) clientNote = `\n<i>${esc(client.name)} está cadastrada em outra empresa, então deixei a tarefa sem cliente.</i>`;
+      client = same;
+    }
+    p.clientId = client?.id || "";
+    p.clientName = client?.name || "";
     const id = crypto.randomUUID();
     if (p.kind === "event") {
       (data.events ||= []).push({ id, title: p.title, date: p.date, time: p.time, type: EVENT_TYPES.includes(p.type) ? p.type : "Outro", companyId: comp, notes: "Criado pelo Telegram." });
@@ -295,8 +373,8 @@ Deno.serve(async (req) => {
     await saveWorkspace(w.owner_id, data);
 
     const compName = (data.companies || []).find((c: any) => c.id === comp)?.name || "";
-    const bits = [p.kind === "event" ? `📅 ${fmtDate(p.date)} às ${p.time}` : `📅 ${fmtDate(p.date)}`, p.type !== "Outro" ? p.type : "", p.clientName || compName].filter(Boolean);
-    await say(chat, `✅ <b>${p.kind === "event" ? "Compromisso" : "Tarefa"} anotad${p.kind === "event" ? "o" : "a"}</b>\n${esc(p.title)}\n${esc(bits.join(" · "))}${p.priority === "Alta" ? "\n🔴 Prioridade alta (avisa na véspera)" : ""}${p.date ? "" : "\n<i>Sem data. Para dar prazo, mande de novo com \"amanhã\", \"sexta\", \"dia 10\"…</i>"}\n\n<i>Errado? /desfazer</i>`);
+    const bits = [p.kind === "event" ? `📅 ${fmtDate(p.date)} às ${p.time}` : `📅 ${fmtDate(p.date)}`, p.type !== "Outro" ? p.type : "", p.clientName, `🏢 ${compName}`].filter(Boolean);
+    await say(chat, `✅ <b>${p.kind === "event" ? "Compromisso" : "Tarefa"} anotad${p.kind === "event" ? "o" : "a"}</b>\n${esc(p.title)}\n${esc(bits.join(" · "))}${p.priority === "Alta" ? "\n🔴 Prioridade alta (avisa na véspera)" : p.priority === "Baixa" ? "\n⚪ Prioridade baixa" : ""}${clientNote}${p.date ? "" : "\n<i>Sem data. Para dar prazo, mande de novo com \"amanhã\", \"sexta\", \"dia 10\"…</i>"}\n\n<i>Errado? /desfazer</i>`);
   } catch (e) {
     console.error(e);
     await say(chat, "⚠️ Não consegui salvar no Ozzy agora. Tenta de novo em 1 minuto.");

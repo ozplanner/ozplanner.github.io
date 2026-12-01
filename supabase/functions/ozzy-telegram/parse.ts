@@ -8,7 +8,7 @@ export type Parsed = {
   title: string;
   date: string; // AAAA-MM-DD ou ""
   time: string; // HH:MM ou ""
-  priority: "Alta" | "Normal";
+  priority: "Alta" | "Normal" | "Baixa";
   type: string;
   clientId: string;
   clientName: string;
@@ -99,15 +99,21 @@ export function parseMessage(raw: string, clients: Client[], now = new Date()): 
   if (time && !date) date = iso(today);
 
   // ---- prioridade
-  let priority: "Alta" | "Normal" = "Normal";
-  if (/\b(urgente|importante|prioridade)\b|!{1,}\s*$/.test(low)) {
-    priority = "Alta"; cut(/\b(urgente|importante|prioridade( alta)?)\b/gi); text = text.replace(/!+\s*$/, " ");
+  let priority: Parsed["priority"] = "Normal";
+  if (/\b(prioridade\s*:?\s*)?(m[eé]dia|normal)\s*[.!]?\s*$|\bprioridade\s*:?\s*(m[eé]dia|normal)\b/.test(low)) {
+    cut(/\b(prioridade\s*:?\s*)?(m[eé]dia|normal)\b\s*[.!]?\s*$|\bprioridade\s*:?\s*(m[eé]dia|normal)\b/gi);
+  } else if (/\b(prioridade\s*:?\s*)?baixa\s*[.!]?\s*$|\bprioridade\s*:?\s*baixa\b|\bbaixa prioridade\b/.test(low)) {
+    priority = "Baixa"; cut(/\b(prioridade\s*:?\s*)?baixa\b\s*[.!]?\s*$|\bprioridade\s*:?\s*baixa\b|\bbaixa prioridade\b/gi);
+  } else if (/\b(urgente|importante|prioridade)\b|!{1,}\s*$/.test(low)) {
+    priority = "Alta"; cut(/\b(urgente|importante|prioridade(\s*:?\s*alta)?)\b/gi); text = text.replace(/!+\s*$/, " ");
   }
 
-  // ---- empresa
+  // ---- empresa: "Empresa: Komunica", "(komunica)", "na Sōzza"... A empresa escrita na mensagem MANDA
+  //      (vale mais que a empresa do cliente). O trecho sai do título.
   let companyHint: Parsed["companyHint"] = "";
   if (/\bkomunica( mais)?\b/.test(low)) companyHint = "komunica";
   else if (/\bs[oō]zza( studio)?\b/i.test(low)) companyHint = "sozza";
+  if (companyHint) cut(/\(?\s*\b(?:(?:na|da|pela|pra|para a|para)\s+)?(?:empresa\s*:?\s*)?(?:komunica(?:\s+mais)?|s[oō]zza(?:\s+studio)?)\b\s*\)?\s*[,;:-]?/gi);
 
   // ---- cliente (nome cadastrado aparecendo no texto)
   let clientId = "", clientName = "";
@@ -128,7 +134,7 @@ export function parseMessage(raw: string, clients: Client[], now = new Date()): 
 
   // ---- título limpo
   let title = text
-    .replace(/\b(me lembra(r)? de|lembrar de|lembrete:?|lembrete de|tarefa:?|anota(r)?:?|coloca(r)?( uma)? (tarefa|atividade)( de| pra| para)?|preciso|tenho que|tenho de)\b/gi, " ")
+    .replace(/\b(me lembra(r)? de|lembrar de|lembrete:?|lembrete de|tarefa:?|atividade:?|empresa:?|anota(r)?:?|coloca(r)?( uma)? (tarefa|atividade)( de| pra| para)?|preciso|tenho que|tenho de)\b/gi, " ")
     .replace(/\s+/g, " ").trim()
     .replace(/^(de|da|do|pra|para|que|e|,|-|:)\s+/i, "")
     .replace(/\s+(de|da|do|pra|para|na|no|e|,|-)$/i, "");

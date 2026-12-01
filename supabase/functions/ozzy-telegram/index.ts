@@ -17,7 +17,7 @@ type Parsed = {
   title: string;
   date: string; // AAAA-MM-DD ou ""
   time: string; // HH:MM ou ""
-  priority: "Alta" | "Normal";
+  priority: "Alta" | "Normal" | "Baixa";
   type: string;
   clientId: string;
   clientName: string;
@@ -108,15 +108,21 @@ function parseMessage(raw: string, clients: Client[], now = new Date()): Parsed 
   if (time && !date) date = iso(today);
 
   // ---- prioridade
-  let priority: "Alta" | "Normal" = "Normal";
-  if (/\b(urgente|importante|prioridade)\b|!{1,}\s*$/.test(low)) {
-    priority = "Alta"; cut(/\b(urgente|importante|prioridade( alta)?)\b/gi); text = text.replace(/!+\s*$/, " ");
+  let priority: Parsed["priority"] = "Normal";
+  if (/\b(prioridade\s*:?\s*)?(m[eé]dia|normal)\s*[.!]?\s*$|\bprioridade\s*:?\s*(m[eé]dia|normal)\b/.test(low)) {
+    cut(/\b(prioridade\s*:?\s*)?(m[eé]dia|normal)\b\s*[.!]?\s*$|\bprioridade\s*:?\s*(m[eé]dia|normal)\b/gi);
+  } else if (/\b(prioridade\s*:?\s*)?baixa\s*[.!]?\s*$|\bprioridade\s*:?\s*baixa\b|\bbaixa prioridade\b/.test(low)) {
+    priority = "Baixa"; cut(/\b(prioridade\s*:?\s*)?baixa\b\s*[.!]?\s*$|\bprioridade\s*:?\s*baixa\b|\bbaixa prioridade\b/gi);
+  } else if (/\b(urgente|importante|prioridade)\b|!{1,}\s*$/.test(low)) {
+    priority = "Alta"; cut(/\b(urgente|importante|prioridade(\s*:?\s*alta)?)\b/gi); text = text.replace(/!+\s*$/, " ");
   }
 
-  // ---- empresa
+  // ---- empresa: "Empresa: Komunica", "(komunica)", "na Sōzza"... A empresa escrita na mensagem MANDA
+  //      (vale mais que a empresa do cliente). O trecho sai do título.
   let companyHint: Parsed["companyHint"] = "";
   if (/\bkomunica( mais)?\b/.test(low)) companyHint = "komunica";
   else if (/\bs[oō]zza( studio)?\b/i.test(low)) companyHint = "sozza";
+  if (companyHint) cut(/\(?\s*\b(?:(?:na|da|pela|pra|para a|para)\s+)?(?:empresa\s*:?\s*)?(?:komunica(?:\s+mais)?|s[oō]zza(?:\s+studio)?)\b\s*\)?\s*[,;:-]?/gi);
 
   // ---- cliente (nome cadastrado aparecendo no texto)
   let clientId = "", clientName = "";
@@ -137,7 +143,7 @@ function parseMessage(raw: string, clients: Client[], now = new Date()): Parsed 
 
   // ---- título limpo
   let title = text
-    .replace(/\b(me lembra(r)? de|lembrar de|lembrete:?|lembrete de|tarefa:?|anota(r)?:?|coloca(r)?( uma)? (tarefa|atividade)( de| pra| para)?|preciso|tenho que|tenho de)\b/gi, " ")
+    .replace(/\b(me lembra(r)? de|lembrar de|lembrete:?|lembrete de|tarefa:?|atividade:?|empresa:?|anota(r)?:?|coloca(r)?( uma)? (tarefa|atividade)( de| pra| para)?|preciso|tenho que|tenho de)\b/gi, " ")
     .replace(/\s+/g, " ").trim()
     .replace(/^(de|da|do|pra|para|que|e|,|-|:)\s+/i, "")
     .replace(/\s+(de|da|do|pra|para|na|no|e|,|-)$/i, "");
@@ -382,6 +388,153 @@ function commercialUndo(data: any, u: CommercialResult["undo"]) {
   for (const cs of u.clientSnaps || []) { const c = (data.clients || []).find((x: any) => x.id === cs.id); if (c) { for (const k of Object.keys(c)) delete c[k]; Object.assign(c, cs.snap); } }
 }
 
+/* ======== cadastro de cliente (clientes.ts) — isolado para os nomes internos não colidirem ======== */
+type ClientInfo = any; type ClientResult = any;
+const { isClientMessage, parseClientMessage, upsertClient, clientUndo } = (() => {
+// Ozzy — cadastro de cliente pelo Telegram (sem IA).
+// "novo cliente: Clínica Sorriso\nempresa: Komunica\nwhatsapp: 81 99999-0000\nserviços: 8 reels por mês\ntipo: recorrente"
+// "cadastrar cliente Padaria Central, sozza, temporário, 81 98888-7777"
+// Se já existe cliente com o mesmo nome na mesma empresa, atualiza os dados em vez de duplicar.
+
+type ClientInfo = {
+  name: string; companyHint: "" | "sozza" | "komunica"; contact: string; services: string;
+  kind: "" | "Recorrente" | "Temporário"; contract: string; notes: string[];
+};
+
+// "novo cliente", "cadastrar cliente", "adicionar cliente", "add cliente", "cliente:" no começo da mensagem
+const START = /^\s*(?:(?:cadastr\w*|adicion\w*|add|inclu\w*|cria\w*|registr\w*)\s+(?:(?:o|a|um|uma|novo|nova)\s+)*clientes?|nov[oa]s?\s+clientes?|clientes?\s+nov[oa]s?|clientes?\s*:)\s*[:\-–]?\s*/i;
+const LABELS: [RegExp, keyof typeof KEYS][] = [
+  [/nome( do cliente)?/, "name"], [/empresa|marca/, "company"], [/whats(app)?|zap|telefone|fone|celular|contato|n[uú]mero/, "contact"],
+  [/e-?mail/, "email"], [/insta(gram)?|@/, "instagram"], [/servi[cç]os?( contratados?)?|pacote|plano/, "services"],
+  [/tipo( de cliente)?/, "kind"], [/contrato/, "contract"], [/valor|pre[cç]o/, "value"], [/obs(erva[cç](ao|oes|ão|ões))?|notas?|detalhes?/, "notes"],
+];
+const KEYS = { name: 1, company: 1, contact: 1, email: 1, instagram: 1, services: 1, kind: 1, contract: 1, value: 1, notes: 1 };
+// Minúsculo e sem acento, com o MESMO tamanho do texto (as posições achadas valem no texto original)
+const flat = (s: string) => [...s].map((c) => (c.length === 1 ? c.normalize("NFD")[0] : c).toLowerCase()).join("");
+const PHONE = /(?:\+?55\s*)?\(?\d{2}\)?\s*9?\s?\d{4}[-.\s]?\d{4}/;
+const EMAIL = /[\w.+-]+@[\w-]+\.[\w.]+/;
+const INSTA = /(?:^|\s)@[\w.]{2,30}\b/;
+
+function companyOf(s: string): ClientInfo["companyHint"] {
+  const f = flat(s);
+  if (/\bkomunica\b/.test(f)) return "komunica";
+  if (/\bs[oō]?zza\b|\bsozza\b/.test(f)) return "sozza";
+  return "";
+}
+function kindOf(s: string): ClientInfo["kind"] {
+  const f = flat(s);
+  if (/\b(recorrente|mensal|mensalidade|fixo|assinatura|todo mes)\b/.test(f)) return "Recorrente";
+  if (/\b(temporari[oa]|avulso|pontual|unico|so (um|uma)|evento)\b/.test(f)) return "Temporário";
+  return "";
+}
+
+function isClientMessage(text: string): boolean { return START.test(text); }
+
+function parseClientMessage(text: string): ClientInfo | null {
+  const m = START.exec(text);
+  if (!m) return null;
+  const body = text.slice(m[0].length).trim();
+  if (!body) return null;
+  const info: ClientInfo = { name: "", companyHint: "", contact: "", services: "", kind: "", contract: "", notes: [] };
+
+  // Campos com rótulo ("empresa: X"), em linhas separadas ou na mesma linha separados por ; ou ,
+  const labelRe = new RegExp(`(^|[\\n;,]|\\s)\\s*(${LABELS.map(([r]) => r.source).join("|")})\\s*:`, "gi");
+  const fb = flat(body);
+  const hits: { key: keyof typeof KEYS; start: number; end: number }[] = [];
+  let h: RegExpExecArray | null;
+  while ((h = labelRe.exec(fb))) {
+    const label = h[2];
+    const key = LABELS.find(([r]) => new RegExp(`^(${r.source})$`).test(label))?.[1];
+    if (key) hits.push({ key, start: h.index + h[1].length, end: labelRe.lastIndex });
+  }
+  const clean = (s: string) => s.replace(/^[\s,;:\-–]+|[\s,;:\-–.]+$/g, "").replace(/\s+/g, " ").trim();
+  let free = body;
+  if (hits.length) {
+    free = body.slice(0, hits[0].start);
+    hits.forEach((x, i) => {
+      const val = clean(body.slice(x.end, i + 1 < hits.length ? hits[i + 1].start : body.length));
+      if (!val) return;
+      if (x.key === "name") info.name = val;
+      else if (x.key === "company") info.companyHint = companyOf(val);
+      else if (x.key === "contact") info.contact = val;
+      else if (x.key === "email") info.notes.push(`E-mail: ${val}`);
+      else if (x.key === "instagram") info.notes.push(`Instagram: ${val.startsWith("@") ? val : "@" + val.replace(/^.*instagram\.com\//i, "").replace(/\/.*$/, "")}`);
+      else if (x.key === "services") info.services = val;
+      else if (x.key === "kind") info.kind = kindOf(val) || (/(recorr|mensal)/i.test(flat(val)) ? "Recorrente" : "Temporário");
+      else if (x.key === "contract") info.contract = val;
+      else if (x.key === "value") info.notes.push(`Valor: ${val}`);
+      else if (x.key === "notes") info.notes.push(val);
+    });
+  }
+
+  // Texto livre (sem rótulo): "Padaria Central, sozza, temporário, 81 98888-7777, 4 reels"
+  const pieces = free.split(/\s*(?:\n|,|;|\s-\s|\s–\s)\s*/).map(clean).filter(Boolean);
+  const rest: string[] = [];
+  for (const p0 of pieces) {
+    let p = p0;
+    const ph = p.match(PHONE); if (ph && !info.contact) { info.contact = ph[0].trim(); p = clean(p.replace(ph[0], " ")); }
+    const em = p.match(EMAIL); if (em) { info.notes.push(`E-mail: ${em[0]}`); p = clean(p.replace(em[0], " ")); }
+    const ig = p.match(INSTA); if (ig) { info.notes.push(`Instagram: ${ig[0].trim()}`); p = clean(p.replace(ig[0], " ")); }
+    const comp = companyOf(p); const kind = kindOf(p);
+    if (comp && !info.companyHint) info.companyHint = comp;
+    if (kind && !info.kind) info.kind = kind;
+    // tira as palavras de empresa/tipo que sobraram no pedaço
+    p = clean(p.replace(/\(?\b(?:(?:na|da|pela|pra|para a|para)\s+)?(?:empresa\s*:?\s*)?(?:komunica(?:\s+mais)?|s[oō]zza(?:\s+studio)?)\b\)?/gi, " ")
+      .replace(/\b(cliente\s+)?(recorrente|mensal|tempor[aá]ri[oa]|avulso|pontual)\b/gi, " "));
+    if (p) rest.push(p);
+  }
+  if (!info.name && rest.length) info.name = rest.shift()!;
+  if (rest.length && !info.services) info.services = rest.join(" + ");
+  else if (rest.length) info.notes.push(rest.join(" · "));
+
+  // Nome: tira "da/do" e quebras; primeira letra maiúscula
+  info.name = clean(info.name.replace(/^(o|a|os|as|da|do|de)\s+/i, "")).slice(0, 110);
+  if (!info.name || info.name.length < 2) return null;
+  info.name = info.name.charAt(0).toUpperCase() + info.name.slice(1);
+  if (!info.companyHint) info.companyHint = companyOf(text);
+  if (!info.kind) info.kind = kindOf(text);
+  info.services = info.services.slice(0, 160);
+  info.contact = info.contact.slice(0, 160);
+  return info;
+}
+
+type ClientResult = { id: string; name: string; companyId: string; kind: string; created: boolean; changed: string[];
+  undo: { kind: "client"; title: string; id: string; created: boolean; snap?: any } };
+
+function upsertClient(data: any, info: ClientInfo, companyId: string, newId: () => string, now = new Date()): ClientResult {
+  const clients: any[] = (data.clients ||= []);
+  const nowIso = now.toISOString();
+  const key = info.name.trim().toLowerCase();
+  const found = clients.find((c) => c.companyId === companyId && String(c.name || "").trim().toLowerCase() === key);
+  if (found) {
+    const snap = structuredClone(found);
+    const changed: string[] = [];
+    if (found.archived) { Object.assign(found, { archived: false, archivedAt: null, deliveredAt: "", deliveredAuto: false, reactivatedAt: nowIso }); changed.push("reativado"); }
+    if (info.contact && info.contact !== found.contact) { found.contact = info.contact; changed.push("contato"); }
+    if (info.services && info.services !== found.services) { found.services = info.services; changed.push("serviços"); }
+    if (info.kind && info.kind !== (found.kind || "Recorrente")) { found.kind = info.kind; changed.push("tipo"); }
+    if (info.contract && info.contract !== found.contract) { found.contract = info.contract; changed.push("contrato"); }
+    if (info.notes.length) { found.notes = `${found.notes ? found.notes + "\n" : ""}${info.notes.join("\n")}`; changed.push("observações"); }
+    return { id: found.id, name: found.name, companyId, kind: found.kind || "Recorrente", created: false, changed,
+      undo: { kind: "client", title: `atualização de ${found.name}`, id: found.id, created: false, snap } };
+  }
+  const kind = info.kind || "Recorrente";
+  const c = { id: newId(), name: info.name, companyId, contact: info.contact, services: info.services,
+    contract: info.contract || (kind === "Recorrente" ? "Mensal" : "Avulso"), kind, notes: info.notes.join("\n"),
+    created: nowIso, attachments: [], fromTelegram: true };
+  clients.push(c);
+  return { id: c.id, name: c.name, companyId, kind, created: true, changed: [], undo: { kind: "client", title: `cadastro de ${c.name}`, id: c.id, created: true } };
+}
+
+function clientUndo(data: any, u: ClientResult["undo"]) {
+  if (u.created) { data.clients = (data.clients || []).filter((c: any) => c.id !== u.id); return; }
+  const c = (data.clients || []).find((x: any) => x.id === u.id);
+  if (c && u.snap) { for (const k of Object.keys(c)) delete c[k]; Object.assign(c, u.snap); }
+}
+
+return { isClientMessage, parseClientMessage, upsertClient, clientUndo };
+})();
+
 /* ======== bot ======== */
 const TOKEN = Deno.env.get("TELEGRAM_BOT_TOKEN") ?? "";
 const SELF_URL = `${Deno.env.get("SUPABASE_URL")}/functions/v1/ozzy-telegram`;
@@ -414,8 +567,9 @@ async function saveWorkspace(owner: string, data: unknown) {
   if (error) throw error;
 }
 
+// A empresa escrita na mensagem ("Empresa: Komunica", "(sozza)") manda; sem ela, vale a empresa do cliente; senão, Sōzza.
 function companyId(data: any, hint: string, client?: any) {
-  if (client?.companyId) return client.companyId;
+  if (!hint && client?.companyId) return client.companyId;
   const comps = data.companies || [];
   const want = hint || "sozza";
   const c = comps.find((c: any) => c.id === want || c.name.toLowerCase().replace("ō", "o").includes(want.slice(0, 4)));
@@ -460,6 +614,14 @@ Datas: hoje, amanhã, sexta, dia 10, 10/12, 5 de janeiro, semana que vem.
 
 💡 <b>Referência:</b> mande o link (Instagram, TikTok…) e, se quiser, uma frase. Eu guardo como atividade e te lembro.
 📌 <b>Orçamento pronto:</b> cole o orçamento e diga quando lembrar, ex.: <i>me lembra de enviar pra Raquel amanhã às 10h</i> + o orçamento.
+👤 <b>Cliente novo:</b> comece com "novo cliente" e mande os dados, um por linha ou separados por vírgula:
+<i>novo cliente: Clínica Sorriso
+empresa: Komunica
+whatsapp: 81 99999-0000
+serviços: 8 reels por mês
+tipo: recorrente</i>
+(tipo: recorrente fica na lista; temporário sai 5 dias depois da entrega)
+🏢 <b>Empresa:</b> escreva "empresa: Komunica" ou "empresa: Sōzza" em qualquer mensagem e ela vai pra lá.
 💼 <b>Comercial:</b> me conta o que aconteceu e eu coloco no Kanban:
 • <i>enviei o orçamento da Raquel e do Joab</i> → Proposta enviada
 • <i>a Ótica Visão está em prospecção</i> → Novo contato
@@ -495,6 +657,36 @@ Deno.serve(async (req) => {
     const chatId = w.data?.settings?.telegram?.chatId;
     const body = await req.json().catch(() => ({}));
     // O agente também pode lançar avisos comerciais: { action: "comercial", text: "enviei o orçamento da Raquel" }
+    // Agente: cadastra/atualiza clientes em lote. { action: "clientes", clients: [{ name, company, contact, services, kind, notes }] }
+    if (body.action === "clientes") {
+      const data = w.data || {};
+      const list = Array.isArray(body.clients) ? body.clients.slice(0, 60) : [];
+      const out = list.filter((c: any) => String(c?.name || "").trim()).map((c: any) => {
+        const hint = /komunica/i.test(String(c.company || "")) ? "komunica" : "sozza";
+        const kind = c.kind === "Temporário" ? "Temporário" : c.kind === "Recorrente" ? "Recorrente" : "";
+        const r = upsertClient(data, { name: String(c.name).trim().slice(0, 110), companyHint: hint, contact: String(c.contact || "").slice(0, 160),
+          services: String(c.services || "").slice(0, 160), kind, contract: String(c.contract || ""), notes: c.notes ? [String(c.notes).slice(0, 500)] : [] },
+          companyId(data, hint), () => crypto.randomUUID());
+        return { id: r.id, name: r.name, empresa: r.companyId, tipo: r.kind, criado: r.created, mudou: r.changed };
+      });
+      await saveWorkspace(w.owner_id, data);
+      return new Response(JSON.stringify({ ok: true, clientes: out }), { headers: { "Content-Type": "application/json; charset=utf-8" } });
+    }
+    // Agente: corrige uma tarefa (só título, empresa, cliente, prioridade, prazo). { action: "editar-tarefa", id, patch: {...} }
+    if (body.action === "editar-tarefa") {
+      const data = w.data || {};
+      const t = (data.tasks || []).find((x: any) => x.id === body.id);
+      if (!t) return new Response(JSON.stringify({ ok: false, erro: "tarefa não encontrada" }), { status: 404 });
+      const p = body.patch || {};
+      if (typeof p.title === "string" && p.title.trim()) t.title = p.title.trim().slice(0, 140);
+      if (typeof p.companyId === "string" && (data.companies || []).some((c: any) => c.id === p.companyId)) t.companyId = p.companyId;
+      if (typeof p.clientId === "string") { const c = (data.clients || []).find((x: any) => x.id === p.clientId); t.clientId = c ? c.id : ""; if (c) t.companyId = c.companyId; }
+      if (["Alta", "Normal", "Baixa"].includes(p.priority)) t.priority = p.priority;
+      if (typeof p.due === "string" && /^(\d{4}-\d{2}-\d{2})?$/.test(p.due)) t.due = p.due;
+      t.updatedAt = new Date().toISOString();
+      await saveWorkspace(w.owner_id, data);
+      return new Response(JSON.stringify({ ok: true, tarefa: { id: t.id, title: t.title, companyId: t.companyId, clientId: t.clientId, priority: t.priority, due: t.due } }), { headers: { "Content-Type": "application/json; charset=utf-8" } });
+    }
     if (body.action === "desfazer-comercial") {
       const data = w.data || {};
       const last = data.settings?.telegram?.last;
@@ -559,6 +751,13 @@ Deno.serve(async (req) => {
         await say(chat, `↩️ Desfiz no Comercial: <b>${esc(last.title)}</b>`);
         return new Response("ok");
       }
+      if (last.kind === "client") {
+        clientUndo(data, last);
+        delete tgset.last;
+        await saveWorkspace(w.owner_id, data);
+        await say(chat, `↩️ Desfiz o ${esc(last.title)}.`);
+        return new Response("ok");
+      }
       const key = last.kind === "event" ? "events" : "tasks";
       data[key] = (data[key] || []).filter((x: any) => x.id !== last.id);
       delete tgset.last;
@@ -567,6 +766,28 @@ Deno.serve(async (req) => {
       return new Response("ok");
     }
     const clients: Client[] = (data.clients || []).map((c: any) => ({ id: c.id, name: c.name, companyId: c.companyId }));
+
+    // Cadastro de cliente: "novo cliente: X\nempresa: Komunica\nwhatsapp: ..." (vem antes do Comercial, que também fala "cliente novo")
+    if (isClientMessage(text)) {
+      const info = parseClientMessage(text);
+      if (!info) { await say(chat, `Me diga ao menos o nome. Ex.:\n<i>novo cliente: Clínica Sorriso\nempresa: Komunica\nwhatsapp: 81 99999-0000</i>`); return new Response("ok"); }
+      const comp = companyId(data, info.companyHint);
+      const r = upsertClient(data, info, comp, () => crypto.randomUUID());
+      tgset.last = r.undo;
+      await saveWorkspace(w.owner_id, data);
+      const c = (data.clients || []).find((x: any) => x.id === r.id) || {};
+      const compName = (data.companies || []).find((x: any) => x.id === comp)?.name || "";
+      const linhas = [
+        `🏢 ${esc(compName)} · ${r.kind === "Temporário" ? "Temporário (sai 5 dias depois da entrega)" : "Recorrente (fica na lista)"}`,
+        c.contact ? `📞 ${esc(c.contact)}` : "",
+        c.services ? `🧾 ${esc(c.services)}` : "",
+        c.notes && r.created ? `📝 ${esc(String(c.notes).replace(/\n/g, " · "))}` : "",
+      ].filter(Boolean).join("\n");
+      const head = r.created ? `👤 <b>Cliente cadastrado: ${esc(r.name)}</b>` : `👤 <b>${esc(r.name)} já existia, atualizei${r.changed.length ? ": " + esc(r.changed.join(", ")) : " (nada mudou)"}</b>`;
+      const falta = r.created && !info.companyHint ? `\n<i>Não vi a empresa, coloquei na ${esc(compName)}. Para trocar: /desfazer e mande de novo com "empresa: Komunica".</i>` : "";
+      await say(chat, `${head}\n${linhas}${falta}\n\n<i>Errado? /desfazer</i>`);
+      return new Response("ok");
+    }
 
     // 0) Aviso comercial ("enviei o orçamento da Raquel", "entrou cliente novo X", "X em prospecção") -> Kanban Comercial.
     //    Orçamento colado inteiro (com "Total") segue para o passo 1.
@@ -654,8 +875,17 @@ Deno.serve(async (req) => {
     if (text.startsWith("/")) { await say(chat, "Não conheço esse comando. /ajuda"); return new Response("ok"); }
 
     const p = parseMessage(text, clients);
-    const client = (data.clients || []).find((c: any) => c.id === p.clientId);
+    let client = (data.clients || []).find((c: any) => c.id === p.clientId);
     const comp = companyId(data, p.companyHint, client);
+    // Empresa escrita diferente da empresa do cliente: usa o cliente de mesmo nome nessa empresa, se houver; senão fica sem cliente.
+    let clientNote = "";
+    if (client && client.companyId !== comp) {
+      const same = (data.clients || []).find((c: any) => c.companyId === comp && !c.archived && c.name.trim().toLowerCase() === client.name.trim().toLowerCase());
+      if (!same) clientNote = `\n<i>${esc(client.name)} está cadastrada em outra empresa, então deixei a tarefa sem cliente.</i>`;
+      client = same;
+    }
+    p.clientId = client?.id || "";
+    p.clientName = client?.name || "";
     const id = crypto.randomUUID();
     if (p.kind === "event") {
       (data.events ||= []).push({ id, title: p.title, date: p.date, time: p.time, type: EVENT_TYPES.includes(p.type) ? p.type : "Outro", companyId: comp, notes: "Criado pelo Telegram." });
@@ -670,8 +900,8 @@ Deno.serve(async (req) => {
     await saveWorkspace(w.owner_id, data);
 
     const compName = (data.companies || []).find((c: any) => c.id === comp)?.name || "";
-    const bits = [p.kind === "event" ? `📅 ${fmtDate(p.date)} às ${p.time}` : `📅 ${fmtDate(p.date)}`, p.type !== "Outro" ? p.type : "", p.clientName || compName].filter(Boolean);
-    await say(chat, `✅ <b>${p.kind === "event" ? "Compromisso" : "Tarefa"} anotad${p.kind === "event" ? "o" : "a"}</b>\n${esc(p.title)}\n${esc(bits.join(" · "))}${p.priority === "Alta" ? "\n🔴 Prioridade alta (avisa na véspera)" : ""}${p.date ? "" : "\n<i>Sem data. Para dar prazo, mande de novo com \"amanhã\", \"sexta\", \"dia 10\"…</i>"}\n\n<i>Errado? /desfazer</i>`);
+    const bits = [p.kind === "event" ? `📅 ${fmtDate(p.date)} às ${p.time}` : `📅 ${fmtDate(p.date)}`, p.type !== "Outro" ? p.type : "", p.clientName, `🏢 ${compName}`].filter(Boolean);
+    await say(chat, `✅ <b>${p.kind === "event" ? "Compromisso" : "Tarefa"} anotad${p.kind === "event" ? "o" : "a"}</b>\n${esc(p.title)}\n${esc(bits.join(" · "))}${p.priority === "Alta" ? "\n🔴 Prioridade alta (avisa na véspera)" : p.priority === "Baixa" ? "\n⚪ Prioridade baixa" : ""}${clientNote}${p.date ? "" : "\n<i>Sem data. Para dar prazo, mande de novo com \"amanhã\", \"sexta\", \"dia 10\"…</i>"}\n\n<i>Errado? /desfazer</i>`);
   } catch (e) {
     console.error(e);
     await say(chat, "⚠️ Não consegui salvar no Ozzy agora. Tenta de novo em 1 minuto.");
