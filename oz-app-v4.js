@@ -441,7 +441,7 @@ document.addEventListener('input',e=>{if(e.target.matches?.('[data-ai-text]'))ai
    cobrança de aprovação e assistente Ozzy
    ================================================================ */
 const TASK_TYPES=['Programar postagem','Reels','Story','Carrossel','Arte estática','Vídeo','Roteiro','Gravação','Motion','Reunião','Outro'];
-const KANBAN=[['A fazer','A fazer'],['Roteiro','Roteiro'],['Aguardando gravação','Gravação'],['Em edição ou criação','Em produção'],['Aguardando aprovação','Aprovação'],['Ajustes','Ajustes'],['Concluído','Concluído']];
+const KANBAN=[['A fazer','A fazer'],['Roteiro','Roteiro'],['Aguardando gravação','Gravação'],['Em edição ou criação','Em produção'],['Aguardando aprovação','Aprovação'],['Ajustes','Ajustes'],['Concluído','Entregue ✓']];
 let taskView=(()=>{try{return localStorage.getItem('ozzy-task-view')||'kanban'}catch{return 'kanban'}})();
 let taskFilter={client:'all',tag:'all',q:''};
 function allTags(){return [...new Set(db.tasks.flatMap(t=>Array.isArray(t.tags)?t.tags:[]))].sort((a,b)=>a.localeCompare(b,'pt-BR'))}
@@ -455,8 +455,9 @@ function filteredTasks(){const q=taskFilter.q.toLowerCase();return tasks().filte
 function taskCard(t){const late=t.due&&t.status!=='Concluído'&&t.due<today();const links=(t.attachments||[]).length;const cl=Array.isArray(t.checklist)&&t.checklist.length?`✓ ${t.checklist.filter(z=>z.done).length}/${t.checklist.length}`:'';return `<article class="k-card ${t.priority==='Alta'?'high':''}" draggable="true" data-drag-task="${esc(t.id)}" data-opentask="${esc(t.id)}" tabindex="0" role="button" aria-label="Abrir tarefa ${esc(t.title)}"><div class="k-top"><span class="k-type">${esc(t.type||'Tarefa')}</span>${t.priority==='Alta'?'<span class="k-prio">Alta</span>':''}</div><b>${esc(t.title)}</b><small>${esc(clientName(t.clientId))}</small>${(t.tags||[]).length?`<div class="k-tags">${t.tags.map(x=>tagChip(x)).join('')}</div>`:''}<div class="k-foot"><span class="${late?'late':''}">${t.due?(late?'⚠ ':'')+shortDate(t.due):'Sem prazo'}</span><span>${links?'🔗 '+links+' ':''}${cl}</span></div>${approvalNudge(t)}</article>`}
 function renderTasks2(){
  const list=filteredTasks();const clients=db.clients.filter(c=>inOrg(c));const tags=allTags();
- const toolbar=`<div class="task-toolbar reveal"><input class="field-control search-input" data-task-q value="${esc(taskFilter.q)}" placeholder="Buscar tarefa, cliente ou tag..." aria-label="Buscar tarefas"><select class="field-control" data-task-client aria-label="Filtrar por cliente"><option value="all">Todos os clientes</option>${clients.map(c=>`<option value="${esc(c.id)}" ${taskFilter.client===c.id?'selected':''}>${esc(c.name)}</option>`).join('')}</select><select class="field-control" data-task-tag aria-label="Filtrar por tag"><option value="all">Todas as tags</option>${tags.map(x=>`<option value="${esc(x)}" ${taskFilter.tag===x?'selected':''}>#${esc(x)}</option>`).join('')}</select><div class="view-toggle" role="group" aria-label="Modo de visualização"><button type="button" class="${taskView==='kanban'?'active':''}" data-action="task-view" data-view="kanban" aria-pressed="${taskView==='kanban'}">▥ Kanban</button><button type="button" class="${taskView==='list'?'active':''}" data-action="task-view" data-view="list" aria-pressed="${taskView==='list'}">☰ Lista</button></div></div>`;
+ const toolbar=`<div class="task-toolbar reveal"><input class="field-control search-input" data-task-q value="${esc(taskFilter.q)}" placeholder="Buscar tarefa, cliente ou tag..." aria-label="Buscar tarefas"><select class="field-control" data-task-client aria-label="Filtrar por cliente"><option value="all">Todos os clientes</option>${clients.map(c=>`<option value="${esc(c.id)}" ${taskFilter.client===c.id?'selected':''}>${esc(c.name)}</option>`).join('')}</select><select class="field-control" data-task-tag aria-label="Filtrar por tag"><option value="all">Todas as tags</option>${tags.map(x=>`<option value="${esc(x)}" ${taskFilter.tag===x?'selected':''}>#${esc(x)}</option>`).join('')}</select><div class="view-toggle" role="group" aria-label="Modo de visualização"><button type="button" class="${taskView==='kanban'?'active':''}" data-action="task-view" data-view="kanban" aria-pressed="${taskView==='kanban'}">▥ Kanban</button><button type="button" class="${taskView==='list'?'active':''}" data-action="task-view" data-view="list" aria-pressed="${taskView==='list'}">☰ Lista</button><button type="button" class="${taskView==='entregas'?'active':''}" data-action="task-view" data-view="entregas" aria-pressed="${taskView==='entregas'}">📦 Entregas</button></div></div>`;
  if(!tasks().length)return toolbar+empty('☷','Nenhuma tarefa ainda','Crie tarefas por cliente, com tags, links e prazos. Arraste entre as colunas para atualizar o status.','Nova tarefa','task-new');
+ if(taskView==='entregas')return toolbar+renderDeliveries(list);
  if(taskView==='list'){const rows=[...list].sort((a,b)=>(a.status==='Concluído')-(b.status==='Concluído')||(a.due||'9999').localeCompare(b.due||'9999'));return toolbar+(rows.length?`<div class="table-wrap reveal"><table><thead><tr><th>Tarefa</th><th>Cliente</th><th>Tags</th><th>Prazo</th><th>Status</th></tr></thead><tbody>${rows.map(t=>`<tr class="clickable" data-opentask="${esc(t.id)}"><td><div class="task-name">${esc(t.title)}</div><small style="color:var(--muted)">${esc(t.type||'Tarefa')}${t.priority==='Alta'?' · prioridade alta':''}</small></td><td>${esc(clientName(t.clientId))}</td><td>${(t.tags||[]).map(x=>tagChip(x)).join(' ')}</td><td>${dateLabel(t.due)}</td><td>${badge(t.status)}${t.status==='Aguardando aprovação'?`<br><small style="color:var(--muted)">há ${daysSince(t.sentForApprovalAt||t.created)} dia(s)</small>`:''}</td></tr>`).join('')}</tbody></table></div>`:empty('☷','Nada com esses filtros','Limpe os filtros para ver todas as tarefas.'))}
  return toolbar+`<div class="kanban reveal">${KANBAN.map(([status,label])=>{const items=list.filter(t=>(t.status||'A fazer')===status).sort((a,b)=>(a.due||'9999').localeCompare(b.due||'9999'));return `<section class="k-col" data-drop-status="${esc(status)}"><header><strong>${esc(label)}</strong><span>${items.length}</span></header><div class="k-body">${items.map(taskCard).join('')}<button type="button" class="k-add" data-action="task-new" data-status="${esc(status)}">＋ Adicionar</button></div></section>`}).join('')}</div>`;
 }
@@ -465,7 +466,7 @@ function bindKanban(){
  $$('.k-col').forEach(col=>{col.addEventListener('dragover',e=>{e.preventDefault();col.classList.add('drag-over')});col.addEventListener('dragleave',e=>{if(!col.contains(e.relatedTarget))col.classList.remove('drag-over')});col.addEventListener('drop',e=>{e.preventDefault();col.classList.remove('drag-over');moveTask(e.dataTransfer.getData('text/plain'),col.dataset.dropStatus)})});
 }
 function setTaskStatus(t,status){if(t.status===status)return false;t.status=status;t.updatedAt=new Date().toISOString();if(status==='Aguardando aprovação')t.sentForApprovalAt=t.updatedAt;if(status==='Concluído')t.completedAt=t.completedAt||t.updatedAt;else t.completedAt=null;return true}
-function moveTask(id,status){const t=db.tasks.find(x=>x.id===id);if(!t||!statuses.includes(status))return;if(setTaskStatus(t,status)){save();rerenderTasks();toast(`“${t.title}” → ${status}`)}}
+function moveTask(id,status){const t=db.tasks.find(x=>x.id===id);if(!t||!statuses.includes(status))return;const was=t.status;if(setTaskStatus(t,status)){save();rerenderTasks();toast(`“${t.title}” → ${status==='Concluído'?'Entregue':status}`);if(status==='Concluído'&&was!=='Concluído')setTimeout(()=>deliveryCheck(t.clientId),350)}}
 function rerenderTasks(){if(page==='tasks'){$('#page-content').innerHTML=renderTasks2();bindKanban()}else render()}
 let pendingTaskStatus=null,pendingTaskClient=null;
 function taskForm2(id=null){
@@ -479,7 +480,7 @@ function taskForm2(id=null){
   newClientBox()+
   selectField('Empresa','companyId',options(comps,companyId),companyId,'required')+
   selectField('Tipo','type',TASK_TYPES.map(v=>`<option ${v===(x?.type||'Programar postagem')?'selected':''}>${v}</option>`).join(''))+
-  selectField('Status','status',statuses.map(s=>`<option ${s===(x?.status||pendingTaskStatus||'A fazer')?'selected':''}>${s}</option>`).join(''))+
+  selectField('Status','status',statuses.map(s=>`<option value="${esc(s)}" ${s===(x?.status||pendingTaskStatus||'A fazer')?'selected':''}>${s==='Concluído'?'Entregue ✓':s}</option>`).join(''))+
   selectField('Prioridade','priority',['Baixa','Normal','Alta'].map(s=>`<option ${s===(x?.priority||'Normal')?'selected':''}>${s}</option>`).join(''))+
   field('Prazo','due',x?.due||'','date')+
   `<div class="form-field wide"><label for="f-tagsText">Tags (separe por vírgula)</label><input id="f-tagsText" name="tagsText" list="tag-list" value="${esc((x?.tags||[]).join(', '))}" placeholder="conteúdo orgânico, conteúdo tráfego" maxlength="200"><datalist id="tag-list">${tags.map(t=>`<option value="${esc(t)}">`).join('')}</datalist><span class="help">Use as tags para filtrar: ex. conteúdo orgânico, conteúdo tráfego, campanha de dezembro.</span></div>`+
@@ -497,6 +498,7 @@ function taskRecordFix(record,fd,old){
  delete record.batchId;const now=new Date().toISOString();record.updatedAt=now;
  if(record.status==='Aguardando aprovação'&&old?.status!=='Aguardando aprovação')record.sentForApprovalAt=now;
  record.completedAt=record.status==='Concluído'?(old?.completedAt||now):null;
+ if(record.status==='Concluído'&&old?.status!=='Concluído'&&record.clientId){const cid=record.clientId;setTimeout(()=>deliveryCheck(cid),450)}
 }
 function duplicateTask(id){const t=db.tasks.find(x=>x.id===id);if(!t)return;const d=t.due?new Date(t.due+'T12:00:00'):new Date();d.setDate(d.getDate()+7);const copy={...structuredClone(t),id:uid(),status:'A fazer',due:d.toISOString().slice(0,10),created:new Date().toISOString(),completedAt:null,sentForApprovalAt:null,checklist:(t.checklist||[]).map(i=>({...i,done:false}))};db.tasks.push(copy);save();closeModal();rerenderTasks();toast('Tarefa duplicada para '+shortDate(copy.due)+'.')}
 function renderClientDetail2(){
@@ -504,8 +506,10 @@ function renderClientDetail2(){
  const ts=db.tasks.filter(t=>t.clientId===c.id);const open=ts.filter(t=>t.status!=='Concluído');const waiting=ts.filter(t=>t.status==='Aguardando aprovação');
  return `<button class="back-link" data-action="back-clients">← Voltar aos clientes</button><section class="panel reveal"><div class="batch-head"><div><p class="eyebrow">${esc(orgName(c.companyId))} · FICHA DO CLIENTE</p><h2>${esc(c.name)}</h2><p class="batch-note">${esc(c.services||'Serviços não informados')} · ${esc(c.contract||'Contrato não informado')}</p><p class="batch-note">${clientBadge(c)} ${esc(clientLifeNote(c))}</p><div class="batch-info"><span>${esc(c.contact||'Contato não informado')}</span>${waButton(c.contact,greeting(c.name),'Conversar')}<span>${open.length} tarefa(s) aberta(s)</span>${waiting.length?`<span class="chip yellow">${waiting.length} aguardando aprovação</span>`:''}</div></div><div class="client-action-row">${button('client-edit','Editar cliente',true)}<button class="btn" data-action="task-new" data-client="${esc(c.id)}">＋ Nova tarefa</button></div></div>${c.notes?`<p class="batch-note">${esc(c.notes)}</p>`:''}</section>
  <section class="panel reveal"><div class="panel-title"><h2>Links do cliente</h2>${button('client-edit','＋ Gerenciar links',true)}</div>${attachmentLinks(c)||'<p class="batch-note">Nenhum link. Adicione pastas do Drive, roteiros, identidade visual e acessos.</p>'}</section>
- <div class="panel-title" style="margin-top:26px"><h2>Tarefas do cliente (${ts.length})</h2><button class="btn secondary" data-action="client-tasks" data-client="${esc(c.id)}">Ver no Kanban →</button></div>
- ${ts.length?`<div class="client-task-list">${[...ts].sort((a,b)=>(a.status==='Concluído')-(b.status==='Concluído')||(a.due||'9999').localeCompare(b.due||'9999')).map(taskCard).join('')}</div>`:empty('☷','Nenhuma tarefa para este cliente','Crie a primeira tarefa: roteiro, gravação, edição ou programação de postagem.')}`;
+ ${clientDeliveryPanel(c,ts)}
+ <div class="panel-title" style="margin-top:26px"><h2>Em andamento (${open.length})</h2><button class="btn secondary" data-action="client-tasks" data-client="${esc(c.id)}">Ver no Kanban →</button></div>
+ ${open.length?`<div class="client-task-list">${[...open].sort((a,b)=>(a.due||'9999').localeCompare(b.due||'9999')).map(taskCard).join('')}</div>`:empty('☷',ts.length?'Tudo entregue':'Nenhuma tarefa para este cliente',ts.length?'Nada em andamento para este cliente.':'Crie a primeira tarefa: roteiro, gravação, edição ou programação de postagem.')}
+ ${deliveryList(ts.filter(t=>t.status==='Concluído'),'Entregas')}`;
 }
 function dashboardTasksPanel(){
  const ts=tasks().filter(t=>t.status!=='Concluído');const end=new Date();end.setDate(end.getDate()+7);const lim=end.toISOString().slice(0,10);
@@ -543,10 +547,11 @@ document.addEventListener('click',e=>{const b=e.target.closest?.('[data-action^=
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&$('#ozzy-panel')&&!$('#ozzy-panel').hidden&&$('#modal-layer')?.classList.contains('hidden')){$('#ozzy-panel').hidden=true;$('#ozzy-fab')?.setAttribute('aria-expanded','false')}});
 function extraAction2(action,target){
  switch(action){
-  case 'task-view':taskView=target.dataset.view==='list'?'list':'kanban';try{localStorage.setItem('ozzy-task-view',taskView)}catch{}rerenderTasks();return true;
+  case 'task-view':taskView=['list','entregas'].includes(target.dataset.view)?target.dataset.view:'kanban';try{localStorage.setItem('ozzy-task-view',taskView)}catch{}rerenderTasks();return true;
   case 'tag-filter':taskFilter.tag=target.dataset.tag;if(page!=='tasks')switchPage('tasks');else rerenderTasks();return true;
   case 'task-new':pendingTaskStatus=target.dataset.status||null;pendingTaskClient=target.dataset.client||(page==='clients'?openedClient:null);taskForm2();return true;
   case 'task-duplicate':duplicateTask(editId);return true;
+  case 'delivery-delete':case 'delivery-wait':case 'delivery-close':return deliveryAction(action,target);
   case 'clients-archived':showArchivedClients=!showArchivedClients;render();return true;
   case 'client-tasks':taskFilter={client:target.dataset.client,tag:'all',q:''};taskView='kanban';switchPage('tasks');return true;
  }
@@ -580,10 +585,10 @@ function clientFromOpportunity(d,o,reactivate=false){
  if(!c.services&&o.service)c.services=o.service;if(!c.contact&&o.contact)c.contact=o.contact;
  o.convertedClientId=c.id;return c;
 }
-function daysSince(isoDate){return Math.floor((Date.parse(today())-Date.parse(String(isoDate).slice(0,10)))/86400000)}
+function clientDaysSince(isoDate){return Math.floor((Date.parse(today())-Date.parse(String(isoDate).slice(0,10)))/86400000)}
 function clientLifecycle(d){
  if(!d||!Array.isArray(d.clients))return false;let changed=false;
- for(const o of d.opportunities||[])if(o.status==='Fechado'&&!o.convertedClientId&&clientFromOpportunity(d,o))changed=true;
+ for(const o of d.opportunities||[])if(o.status==='Fechado'&&!o.convertedClientId&&!o.clientDeleted&&clientFromOpportunity(d,o))changed=true;
  for(const c of d.clients){
   if(c.archived||clientKindOf(c)!=='Temporário')continue;
   const ts=(d.tasks||[]).filter(t=>t.clientId===c.id);
@@ -592,16 +597,16 @@ function clientLifecycle(d){
    const last=ts.map(t=>String(t.completedAt||t.updatedAt||t.created||'')).sort().pop()||'';
    if(!c.deliveredAt&&(!c.reactivatedAt||last>c.reactivatedAt)){c.deliveredAt=(last||today()).slice(0,10);c.deliveredAuto=true;changed=true}
   }else if(c.deliveredAuto&&c.deliveredAt){c.deliveredAt='';c.deliveredAuto=false;changed=true}
-  if(c.deliveredAt&&daysSince(c.deliveredAt)>=TEMP_CLIENT_DAYS){c.archived=true;c.archivedAt=new Date().toISOString();changed=true}
+  if(c.deliveredAt&&clientDaysSince(c.deliveredAt)>=TEMP_CLIENT_DAYS){c.archived=true;c.archivedAt=new Date().toISOString();changed=true}
  }
  if(changed&&!lifecycleSaveQueued){lifecycleSaveQueued=true;setTimeout(()=>{lifecycleSaveQueued=false;if(db)save()},1500)}
  return changed;
 }
 function clientLeaveDate(c){if(!c.deliveredAt)return '';const d=new Date(String(c.deliveredAt).slice(0,10)+'T12:00:00');d.setDate(d.getDate()+TEMP_CLIENT_DAYS);return d.toISOString().slice(0,10)}
 function clientLifeNote(c){
- if(c.archived)return `Arquivado em ${shortDate(String(c.archivedAt||'').slice(0,10))}.`;
+ if(c.archived)return `Arquivado em ${shortDate(String(c.archivedAt||'').slice(0,10))}`;
  if(clientKindOf(c)==='Recorrente')return 'Fica na lista.';
- return c.deliveredAt?`Serviços entregues em ${shortDate(c.deliveredAt)} · sai da lista em ${shortDate(clientLeaveDate(c))}.`:'Sai da lista 5 dias depois que os serviços forem entregues.';
+ return c.deliveredAt?`Serviços entregues em ${shortDate(c.deliveredAt)} · sai da lista em ${shortDate(clientLeaveDate(c))}`:'Sai da lista 5 dias depois que os serviços forem entregues.';
 }
 function clientBadge(c){
  if(c.archived)return '<span class="chip">Arquivado</span>';
@@ -635,6 +640,64 @@ function clientFromTaskForm(fd,companyId){
  c={id:uid(),name,companyId:comp,contact:'',services:'',contract:kind==='Recorrente'?'Mensal':'Avulso',kind,notes:'',created:new Date().toISOString(),attachments:[]};
  db.clients.push(c);toast(`${name} adicionado em Clientes.`);return c;
 }
+/* ---------- Entregas ----------
+   "Entregue" = status Concluído (no Kanban a coluna se chama "Entregue ✓").
+   Cliente temporário com tudo entregue: o Ozzy pergunta se apaga agora ou espera os 5 dias (arquiva sozinho). */
+function allDelivered(c){const ts=db.tasks.filter(t=>t.clientId===c.id);return ts.length>0&&ts.every(t=>t.status==='Concluído')}
+function deliveryRow(t){
+ const links=(t.attachments||[]).filter(a=>a&&a.url).map(a=>`<a href="${esc(a.url)}" target="_blank" rel="noopener" data-stop>${esc(a.name||'link')} ↗</a>`).join(' · ');
+ return `<div class="list-row clickable" data-opentask="${esc(t.id)}" tabindex="0" role="button"><div class="row-main"><div class="row-symbol">✓</div><div class="row-text"><b>${esc(t.title)}</b><small>${esc(t.type||'Tarefa')}${links?' · '+links:''}</small></div></div><span class="small-date">${t.completedAt?shortDate(String(t.completedAt).slice(0,10)):'—'}</span></div>`;
+}
+const byDelivered=(a,b)=>String(b.completedAt||b.updatedAt||'').localeCompare(String(a.completedAt||a.updatedAt||''));
+function deliveryList(items,title){
+ if(!items.length)return '';
+ return `<section class="panel reveal" style="margin-top:18px"><div class="panel-title"><h2>📦 ${esc(title)} (${items.length})</h2></div><div class="list-rows">${[...items].sort(byDelivered).map(deliveryRow).join('')}</div></section>`;
+}
+function deliveryActions(c){
+ return `<div class="client-action-row" style="margin-top:12px"><button type="button" class="btn secondary" data-action="delivery-wait" data-client="${esc(c.id)}">Esperar 5 dias (arquiva sozinho)</button><button type="button" class="btn" style="background:#e5484d" data-action="delivery-delete" data-client="${esc(c.id)}">Apagar agora</button></div>`;
+}
+function clientDeliveryPanel(c,ts){
+ if(c.archived||clientKindOf(c)!=='Temporário'||!ts.length||!ts.every(t=>t.status==='Concluído'))return '';
+ return `<section class="panel reveal" style="border-color:#ff5a0055"><div class="panel-title"><h2>✅ Tudo entregue</h2></div><p class="batch-note">Cliente temporário. ${esc(clientLifeNote(c))}</p>${c.deliveryChoice==='esperar'?'<p class="batch-note">Você escolheu esperar os 5 dias.</p>':''}${deliveryActions(c)}</section>`;
+}
+function renderDeliveries(list){
+ const done=list.filter(t=>t.status==='Concluído');
+ if(!done.length)return empty('📦','Nenhuma entrega ainda','Quando você arrastar uma tarefa para "Entregue ✓", ela aparece aqui, separada por cliente.');
+ const groups={};done.forEach(t=>(groups[t.clientId||'']||=[]).push(t));
+ const keys=Object.keys(groups).sort((a,b)=>byDelivered(groups[a].sort(byDelivered)[0],groups[b].sort(byDelivered)[0]));
+ return `<div class="reveal">${keys.map(k=>{const c=db.clients.find(x=>x.id===k);const items=groups[k];
+  const head=c?`<div><h2 style="margin:0">${esc(c.name)}</h2><p class="batch-note" style="margin:6px 0 0">${clientBadge(c)} ${esc(clientLifeNote(c))}</p></div>`:'<h2 style="margin:0">Internas (sem cliente)</h2>';
+  const acts=c&&!c.archived&&clientKindOf(c)==='Temporário'&&allDelivered(c)?deliveryActions(c):'';
+  return `<section class="panel" style="margin-bottom:16px"><div class="panel-title" style="align-items:flex-start">${head}<span class="chip">${items.length} entrega(s)</span></div><div class="list-rows">${items.sort(byDelivered).map(deliveryRow).join('')}</div>${acts}</section>`}).join('')}</div>`;
+}
+function closeDeliveryDialog(){document.getElementById('oz-delivery-dialog')?.remove()}
+function deliveryCheck(clientId){
+ const c=db.clients.find(x=>x.id===clientId);
+ if(!c||c.archived||clientKindOf(c)!=='Temporário'||!allDelivered(c))return;
+ closeDeliveryDialog();
+ const n=db.tasks.filter(t=>t.clientId===c.id).length;
+ document.body.insertAdjacentHTML('beforeend',`<div id="oz-delivery-dialog" role="dialog" aria-modal="true" aria-labelledby="oz-dd-title" style="position:fixed;inset:0;z-index:9999;background:#000a"><div class="panel" style="position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(440px,calc(100vw - 36px));box-sizing:border-box;margin:0"><p class="eyebrow">ENTREGA CONCLUÍDA</p><h2 id="oz-dd-title" style="margin:4px 0 10px">Tudo entregue para ${esc(c.name)} 🎉</h2><p class="batch-note">${n} entrega(s) feitas. ${esc(c.name)} é cliente <b>temporário</b>: quer apagar agora ou esperar? Se esperar, o Ozzy arquiva sozinho em 5 dias.</p>${deliveryActions(c)}<p style="text-align:center;margin:10px 0 0"><button type="button" class="muted-link" data-action="delivery-close">Decidir depois</button></p></div></div>`);
+ document.querySelector('#oz-delivery-dialog [data-action="delivery-wait"]')?.focus();
+}
+function deleteClientNow(id){
+ const c=db.clients.find(x=>x.id===id);if(!c)return;
+ const n=db.tasks.filter(t=>t.clientId===id).length;
+ if(!confirm(`Apagar ${c.name} e ${n} entrega(s) do Ozzy? Isso não dá para desfazer.\n(O card no Comercial continua lá, como histórico.)`))return;
+ db.tasks=db.tasks.filter(t=>t.clientId!==id);
+ db.clients=db.clients.filter(x=>x.id!==id);
+ (db.opportunities||[]).forEach(o=>{if(o.convertedClientId===id){o.convertedClientId='';o.clientDeleted=true}});
+ if(openedClient===id)openedClient=null;
+ closeDeliveryDialog();save();render();toast(`${c.name} apagado.`);
+}
+function deliveryAction(action,target){
+ const id=target.dataset.client;
+ if(action==='delivery-delete'){deleteClientNow(id);return true}
+ if(action==='delivery-wait'){const c=db.clients.find(x=>x.id===id);if(c){c.deliveryChoice='esperar';save()}closeDeliveryDialog();render();toast(c?`Ok! ${c.name} sai da lista sozinho em 5 dias.`:'Ok!');return true}
+ if(action==='delivery-close'){closeDeliveryDialog();return true}
+ return false;
+}
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&document.getElementById('oz-delivery-dialog'))closeDeliveryDialog()});
+
 document.addEventListener('change',e=>{
  if(e.target?.name!=='clientId'||!e.target.closest('#entry-form'))return;
  const isNew=e.target.value==='__new';
