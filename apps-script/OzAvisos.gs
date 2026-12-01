@@ -94,7 +94,7 @@ function sincronizarAgenda() {
     if (e.time) {
       const s = new Date(`${e.date}T${e.time}:00`);
       ev = cal.createEvent(e.title, s, new Date(s.getTime() + 60 * 60000), { description: desc });
-      ev.removeAllReminders(); ev.addPopupReminder(60); ev.addPopupReminder(24 * 60);
+      ev.removeAllReminders(); ev.addPopupReminder(0); ev.addPopupReminder(60); ev.addPopupReminder(24 * 60);
     } else {
       ev = cal.createAllDayEvent(e.title, new Date(e.date + 'T00:00:00'), { description: desc });
       ev.removeAllReminders(); ev.addPopupReminder(9 * 60);
@@ -152,6 +152,17 @@ function enviarResumoDiario() {
       ...soon.map(t => ['Em breve', '#f8b85a', line(t)])
     ];
     sections.push(block('Tarefas e prazos', rows, 'Nenhuma outra tarefa atrasada ou para os próximos 3 dias.'));
+    // Referências de conteúdo guardadas pelo Telegram (sem prazo): ficam aqui até virarem conteúdo
+    const refs = open.filter(t => (t.tags || []).indexOf('referência') >= 0 && !t.due)
+      .sort((a, b) => String(a.created || '').localeCompare(String(b.created || '')));
+    if (refs.length) {
+      const refLine = t => {
+        const links = (t.attachments || []).map(a => `<a href="${esc(a.url)}" style="color:#ff8845;text-decoration:none">${esc(a.name || 'link')} ↗</a>`).join(' · ');
+        return `${esc(t.title.replace(/^Referência:\s*/, ''))} <span style="color:#8d8d92">· guardada ${ago(t.created)}</span>${links ? '<br>' + links : ''}`;
+      };
+      sections.push(block('💡 Referências salvas para conteúdo', refs.slice(0, 6).map(t => ['Ideia', '#ff8845', refLine(t)])
+        .concat(refs.length > 6 ? [['+', '#ff8845', `e mais ${refs.length - 6} no Ozzy`]] : []), ''));
+    }
   }
 
   if (prefs.events) {

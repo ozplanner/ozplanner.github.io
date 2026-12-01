@@ -73,8 +73,8 @@ const HELP = `Me manda a tarefa do jeito que você falaria:
 Datas: hoje, amanhã, sexta, dia 10, 10/12, 5 de janeiro, semana que vem.
 "urgente" ou "importante" = prioridade alta (avisa na véspera).
 
-💰 <b>Orçamento:</b> comece com "orçamento:" e conte a situação do cliente. Eu guardo e o Ozzy do computador monta.
-📌 <b>Orçamento já pronto</b> (feito no app do Claude): cole com "orçamento pronto:" e eu te lembro de enviar.
+💡 <b>Referência:</b> mande o link (Instagram, TikTok…) e, se quiser, uma frase. Eu guardo como atividade e te lembro.
+📌 <b>Orçamento pronto:</b> cole o orçamento e diga quando lembrar, ex.: <i>me lembra de enviar pra Raquel amanhã às 10h</i> + o orçamento.
 
 /hoje · o que vence hoje e o que está atrasado
 /semana · próximos 7 dias
@@ -150,52 +150,81 @@ Deno.serve(async (req) => {
       await say(chat, `↩️ Apaguei: <b>${esc(last.title)}</b>`);
       return new Response("ok");
     }
-    // Orçamento já montado (ex.: no app do Claude): vira pendência "Enviar orçamento" com o texto completo
-    const pronto = text.match(/^\/?or[cç]amento pronto\b[\s:,-]*([\s\S]*)$/i);
-    if (pronto) {
-      const body = pronto[1].trim();
-      if (body.length < 10) { await say(chat, "Cole o orçamento inteiro depois de \"orçamento pronto:\"."); return new Response("ok"); }
-      const firstLines = body.split("\n").map((l) => l.replace(/[*_]/g, "").trim()).filter(Boolean);
-      const cliente = (firstLines.find((l) => /^cliente\s*:/i.test(l)) || "").replace(/^cliente\s*:\s*/i, "");
+    const clients: Client[] = (data.clients || []).map((c: any) => ({ id: c.id, name: c.name, companyId: c.companyId }));
+
+    // 1) Orçamento já montado (no app do Claude) + quando lembrar de enviar.
+    //    Ex.: "me lembra de enviar pra Raquel amanhã às 10h" + o orçamento colado (com "Total").
+    const lines = text.split("\n");
+    const headerIdx = lines.findIndex((l) => /^\s*\*?\s*or[cç]amento s/i.test(l));
+    const looksQuote = /or[cç]amento/i.test(text) && /total/i.test(text) && lines.length > 2;
+    if (looksQuote) {
+      const instr = (headerIdx > 0 ? lines.slice(0, headerIdx) : [lines[0]]).join(" ").replace(/or[cç]amento pronto\s*:?/i, " ").trim();
+      const body = (headerIdx >= 0 ? lines.slice(headerIdx) : lines.slice(1)).join("\n").trim();
+      const clean = body.split("\n").map((l) => l.replace(/[*_]/g, "").trim()).filter(Boolean);
+      const clienteLinha = (clean.find((l) => /^cliente\s*:/i.test(l)) || "").replace(/^cliente\s*:\s*/i, "");
       const total = (body.match(/total[^\d]*R?\$?\s*([\d.,]+)/i) || [])[1] || "";
-      const label = (cliente || firstLines[0] || "cliente").slice(0, 60) + (total ? ` · R$ ${total}` : "");
-      const clients: Client[] = (data.clients || []).map((c: any) => ({ id: c.id, name: c.name, companyId: c.companyId }));
-      const hint = parseMessage(cliente || body.slice(0, 200), clients);
-      const client = (data.clients || []).find((c: any) => c.id === hint.clientId);
+      const when = parseMessage(instr || "hoje", clients);
+      const byName = clients.find((c) => c.id === when.clientId) || (clienteLinha ? clients.find((c) => c.id === parseMessage(clienteLinha, clients).clientId) : undefined);
+      const quem = byName?.name || clienteLinha || "cliente";
+      const label = `${quem}${total ? ` · R$ ${total}` : ""}`.slice(0, 90);
+      const title = `Enviar orçamento: ${label}`;
+      const comp = companyId(data, when.companyHint, byName);
       const id = crypto.randomUUID();
-      (data.tasks ||= []).push({
-        id, title: `Enviar orçamento: ${label}`, clientId: hint.clientId, companyId: companyId(data, hint.companyHint, client), type: "Outro",
-        status: "A fazer", priority: "Alta", due: isoOf(todayRecife()), tags: ["orçamento-pronto"], attachments: [], checklist: [],
-        notes: `ORÇAMENTO PRONTO (montado fora, colado no Telegram):\n${body}`, created: new Date().toISOString(),
-      });
-      tgset.last = { kind: "task", id, title: `Enviar orçamento: ${label}` };
+      const date = when.date || isoOf(todayRecife());
+      if (when.time) {
+        (data.events ||= []).push({ id, title, date, time: when.time, type: "Entrega", companyId: comp, notes: `ORÇAMENTO PARA ENVIAR:\n${body}` });
+      } else {
+        (data.tasks ||= []).push({
+          id, title, clientId: byName?.id || "", companyId: comp, type: "Outro", status: "A fazer", priority: "Alta", due: date,
+          tags: ["orçamento-pronto"], attachments: [], checklist: [], notes: `ORÇAMENTO PARA ENVIAR:\n${body}`, created: new Date().toISOString(),
+        });
+      }
+      tgset.last = { kind: when.time ? "event" : "task", id, title };
       await saveWorkspace(w.owner_id, data);
-      await say(chat, `📌 <b>Orçamento guardado para enviar</b>\n${esc(label)}\n\nVou te lembrar na próxima conversa com o Ozzy e no resumo das 7h.\n\n<i>Errado? /desfazer</i>`);
+      await say(chat, `📌 <b>Vou te lembrar de enviar</b>\n${esc(label)}\n📅 ${fmtDate(date)}${when.time ? ` às ${when.time}` : ""}\n\nO texto do orçamento fica salvo na ${when.time ? "agenda" : "tarefa"}.${when.time ? "" : "\n<i>Quer hora certa? Diga \"amanhã às 10h\" junto.</i>"}\n\n<i>Errado? /desfazer</i>`);
       return new Response("ok");
     }
-    // Pedido de orçamento: vira tarefa com a descrição completa; o agente /ozzy monta e devolve aqui
-    const orc = text.match(/^\/?or[cç]amento\b[\s:,-]*([\s\S]*)$/i);
-    if (orc) {
-      const desc = orc[1].trim();
-      if (desc.length < 10) { await say(chat, "Me conta a situação do cliente junto, numa mensagem só. Ex.:\n<i>orçamento: aniversário de 15 anos sábado, 4h de cobertura, quer Stories e 1 Reels, em Olinda</i>"); return new Response("ok"); }
-      const clients: Client[] = (data.clients || []).map((c: any) => ({ id: c.id, name: c.name, companyId: c.companyId }));
-      const hint = parseMessage(desc, clients);
-      const client = (data.clients || []).find((c: any) => c.id === hint.clientId);
-      const short = desc.replace(/\s+/g, " ").slice(0, 70) + (desc.length > 70 ? "…" : "");
+
+    // 2) Referência de conteúdo: link (Instagram, TikTok, YouTube...) + frase opcional.
+    const urls = text.match(/https?:\/\/[^\s<>"]+/gi) || [];
+    if (urls.length) {
+      const host = (u: string) => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return ""; } };
+      const plat = (u: string) => {
+        const h = host(u);
+        if (/instagram\./.test(h)) return "Instagram";
+        if (/tiktok\./.test(h)) return "TikTok";
+        if (/youtu\.?be/.test(h)) return "YouTube";
+        if (/(^|\.)x\.com$|twitter\./.test(h)) return "X";
+        if (/pinterest\./.test(h)) return "Pinterest";
+        if (/behance\./.test(h)) return "Behance";
+        return h || "link";
+      };
+      let rest = text;
+      urls.forEach((u) => { rest = rest.split(u).join(" "); });
+      const when = parseMessage(rest.trim() || "x", clients);
+      let note = when.title === "X" ? "" : when.title;
+      note = note
+        .replace(/\b(coloca|coloque|bota|salva|salve|guarda|guarde|adiciona|anota)\b( isso| esse| este| essa| esta)?( (link|v[ií]deo|post|reels?|conte[uú]do))?( (nos|no|na|nas|aos|ao)( meus)? (lembretes?|planner|ozzy|tarefas?|atividades?))?/gi, " ")
+        .replace(/\b(pra|para) (eu )?(usar|fazer|gravar) (como |de )?(conte[uú]do|refer[eê]ncia)( (pra|para) (a )?s[oō]zza( studio)?)?/gi, " ")
+        .replace(/\b(como|de) refer[eê]ncia\b|\brefer[eê]ncia\b|\bpra s[oō]zza( studio)?\b|\bpara a s[oō]zza( studio)?\b/gi, " ")
+        .replace(/\s+/g, " ").replace(/^[,.:;\-\s]+|[,.:;\-\s]+$/g, "").trim();
+      const platforms = [...new Set(urls.map(plat))].join(" + ");
+      const title = note.length >= 6 ? `Referência: ${note.charAt(0).toUpperCase() + note.slice(1)}` : `Referência de conteúdo (${platforms})`;
+      const comp = companyId(data, when.companyHint || "sozza");
       const id = crypto.randomUUID();
       (data.tasks ||= []).push({
-        id, title: `Montar orçamento: ${short}`, clientId: hint.clientId, companyId: companyId(data, hint.companyHint, client), type: "Outro",
-        status: "A fazer", priority: "Normal", due: isoOf(todayRecife()), tags: ["orçamento"], attachments: [], checklist: [],
-        notes: `PEDIDO DE ORÇAMENTO (Telegram):\n${desc}`, created: new Date().toISOString(),
+        id, title: title.slice(0, 140), clientId: "", companyId: comp, type: "Outro", status: "A fazer", priority: when.priority, due: when.date,
+        tags: ["referência"], attachments: urls.slice(0, 5).map((u, i) => ({ name: `${plat(u)}${urls.length > 1 ? " " + (i + 1) : ""}`, url: u })),
+        checklist: [], notes: `Referência salva pelo Telegram.${rest.trim() ? `\nMensagem: ${rest.trim()}` : ""}`, created: new Date().toISOString(),
       });
-      tgset.last = { kind: "task", id, title: `Montar orçamento: ${short}` };
+      tgset.last = { kind: "task", id, title };
       await saveWorkspace(w.owner_id, data);
-      await say(chat, `📝 <b>Pedido de orçamento salvo</b>\n${esc(short)}\n\nQuando abrir o <b>/ozzy</b> no computador, diga <i>"faz os orçamentos pendentes"</i>. O orçamento pronto chega aqui no Telegram.\n\n<i>Errado? /desfazer</i>`);
+      await say(chat, `💡 <b>Referência guardada</b>\n${esc(title)}\n🔗 ${esc(platforms)}${when.date ? `\n📅 lembrar ${fmtDate(when.date)}` : "\n📬 Vai aparecer no seu e-mail das 7h até você usar."}\n\n<i>Errado? /desfazer</i>`);
       return new Response("ok");
     }
+
     if (text.startsWith("/")) { await say(chat, "Não conheço esse comando. /ajuda"); return new Response("ok"); }
 
-    const clients: Client[] = (data.clients || []).map((c: any) => ({ id: c.id, name: c.name, companyId: c.companyId }));
     const p = parseMessage(text, clients);
     const client = (data.clients || []).find((c: any) => c.id === p.clientId);
     const comp = companyId(data, p.companyHint, client);
@@ -214,7 +243,7 @@ Deno.serve(async (req) => {
 
     const compName = (data.companies || []).find((c: any) => c.id === comp)?.name || "";
     const bits = [p.kind === "event" ? `📅 ${fmtDate(p.date)} às ${p.time}` : `📅 ${fmtDate(p.date)}`, p.type !== "Outro" ? p.type : "", p.clientName || compName].filter(Boolean);
-    await say(chat, `✅ <b>${p.kind === "event" ? "Compromisso" : "Tarefa"} anotado${p.kind === "event" ? "" : "a"}</b>\n${esc(p.title)}\n${esc(bits.join(" · "))}${p.priority === "Alta" ? "\n🔴 Prioridade alta (avisa na véspera)" : ""}${p.date ? "" : "\n<i>Sem data. Para dar prazo, mande de novo com \"amanhã\", \"sexta\", \"dia 10\"…</i>"}\n\n<i>Errado? /desfazer</i>`);
+    await say(chat, `✅ <b>${p.kind === "event" ? "Compromisso" : "Tarefa"} anotad${p.kind === "event" ? "o" : "a"}</b>\n${esc(p.title)}\n${esc(bits.join(" · "))}${p.priority === "Alta" ? "\n🔴 Prioridade alta (avisa na véspera)" : ""}${p.date ? "" : "\n<i>Sem data. Para dar prazo, mande de novo com \"amanhã\", \"sexta\", \"dia 10\"…</i>"}\n\n<i>Errado? /desfazer</i>`);
   } catch (e) {
     console.error(e);
     await say(chat, "⚠️ Não consegui salvar no Ozzy agora. Tenta de novo em 1 minuto.");
