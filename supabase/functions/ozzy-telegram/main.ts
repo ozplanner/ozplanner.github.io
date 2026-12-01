@@ -73,6 +73,9 @@ const HELP = `Me manda a tarefa do jeito que você falaria:
 Datas: hoje, amanhã, sexta, dia 10, 10/12, 5 de janeiro, semana que vem.
 "urgente" ou "importante" = prioridade alta (avisa na véspera).
 
+💰 <b>Orçamento:</b> comece com "orçamento:" e conte a situação do cliente. Eu guardo e o Ozzy do computador monta.
+📌 <b>Orçamento já pronto</b> (feito no app do Claude): cole com "orçamento pronto:" e eu te lembro de enviar.
+
 /hoje · o que vence hoje e o que está atrasado
 /semana · próximos 7 dias
 /desfazer · apaga a última que eu anotei`;
@@ -90,6 +93,24 @@ Deno.serve(async (req) => {
       { headers: { "Content-Type": "text/plain; charset=utf-8" } });
   }
   if (req.method !== "POST") return new Response("ok");
+
+  // Aviso vindo do agente /ozzy (Claude Code): manda texto pro Telegram ligado. Autenticado pelo token dos avisos.
+  const ozTok = req.headers.get("x-ozzy-token");
+  if (ozTok) {
+    const h = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(ozTok));
+    const hash = [...new Uint8Array(h)].map((b) => b.toString(16).padStart(2, "0")).join("");
+    const { data: ok } = await db.from("oz_digest_tokens").select("owner_id").eq("token_hash", hash).maybeSingle();
+    if (!ok) return new Response("forbidden", { status: 403 });
+    const w = await loadWorkspace();
+    const chatId = w.data?.settings?.telegram?.chatId;
+    if (!chatId) return new Response("telegram não ligado", { status: 409 });
+    const body = await req.json().catch(() => ({}));
+    const txt = String(body.text || "").slice(0, 4000);
+    if (!txt) return new Response("vazio", { status: 400 });
+    const r = await tg("sendMessage", { chat_id: chatId, text: txt, parse_mode: body.html ? "HTML" : undefined, disable_web_page_preview: true });
+    return new Response(r.ok ? "enviado" : JSON.stringify(r), { status: r.ok ? 200 : 502 });
+  }
+
   if (req.headers.get("x-telegram-bot-api-secret-token") !== secret) return new Response("forbidden", { status: 403 });
 
   const upd = await req.json().catch(() => null);
@@ -127,6 +148,49 @@ Deno.serve(async (req) => {
       delete tgset.last;
       await saveWorkspace(w.owner_id, data);
       await say(chat, `↩️ Apaguei: <b>${esc(last.title)}</b>`);
+      return new Response("ok");
+    }
+    // Orçamento já montado (ex.: no app do Claude): vira pendência "Enviar orçamento" com o texto completo
+    const pronto = text.match(/^\/?or[cç]amento pronto\b[\s:,-]*([\s\S]*)$/i);
+    if (pronto) {
+      const body = pronto[1].trim();
+      if (body.length < 10) { await say(chat, "Cole o orçamento inteiro depois de \"orçamento pronto:\"."); return new Response("ok"); }
+      const firstLines = body.split("\n").map((l) => l.replace(/[*_]/g, "").trim()).filter(Boolean);
+      const cliente = (firstLines.find((l) => /^cliente\s*:/i.test(l)) || "").replace(/^cliente\s*:\s*/i, "");
+      const total = (body.match(/total[^\d]*R?\$?\s*([\d.,]+)/i) || [])[1] || "";
+      const label = (cliente || firstLines[0] || "cliente").slice(0, 60) + (total ? ` · R$ ${total}` : "");
+      const clients: Client[] = (data.clients || []).map((c: any) => ({ id: c.id, name: c.name, companyId: c.companyId }));
+      const hint = parseMessage(cliente || body.slice(0, 200), clients);
+      const client = (data.clients || []).find((c: any) => c.id === hint.clientId);
+      const id = crypto.randomUUID();
+      (data.tasks ||= []).push({
+        id, title: `Enviar orçamento: ${label}`, clientId: hint.clientId, companyId: companyId(data, hint.companyHint, client), type: "Outro",
+        status: "A fazer", priority: "Alta", due: isoOf(todayRecife()), tags: ["orçamento-pronto"], attachments: [], checklist: [],
+        notes: `ORÇAMENTO PRONTO (montado fora, colado no Telegram):\n${body}`, created: new Date().toISOString(),
+      });
+      tgset.last = { kind: "task", id, title: `Enviar orçamento: ${label}` };
+      await saveWorkspace(w.owner_id, data);
+      await say(chat, `📌 <b>Orçamento guardado para enviar</b>\n${esc(label)}\n\nVou te lembrar na próxima conversa com o Ozzy e no resumo das 7h.\n\n<i>Errado? /desfazer</i>`);
+      return new Response("ok");
+    }
+    // Pedido de orçamento: vira tarefa com a descrição completa; o agente /ozzy monta e devolve aqui
+    const orc = text.match(/^\/?or[cç]amento\b[\s:,-]*([\s\S]*)$/i);
+    if (orc) {
+      const desc = orc[1].trim();
+      if (desc.length < 10) { await say(chat, "Me conta a situação do cliente junto, numa mensagem só. Ex.:\n<i>orçamento: aniversário de 15 anos sábado, 4h de cobertura, quer Stories e 1 Reels, em Olinda</i>"); return new Response("ok"); }
+      const clients: Client[] = (data.clients || []).map((c: any) => ({ id: c.id, name: c.name, companyId: c.companyId }));
+      const hint = parseMessage(desc, clients);
+      const client = (data.clients || []).find((c: any) => c.id === hint.clientId);
+      const short = desc.replace(/\s+/g, " ").slice(0, 70) + (desc.length > 70 ? "…" : "");
+      const id = crypto.randomUUID();
+      (data.tasks ||= []).push({
+        id, title: `Montar orçamento: ${short}`, clientId: hint.clientId, companyId: companyId(data, hint.companyHint, client), type: "Outro",
+        status: "A fazer", priority: "Normal", due: isoOf(todayRecife()), tags: ["orçamento"], attachments: [], checklist: [],
+        notes: `PEDIDO DE ORÇAMENTO (Telegram):\n${desc}`, created: new Date().toISOString(),
+      });
+      tgset.last = { kind: "task", id, title: `Montar orçamento: ${short}` };
+      await saveWorkspace(w.owner_id, data);
+      await say(chat, `📝 <b>Pedido de orçamento salvo</b>\n${esc(short)}\n\nQuando abrir o <b>/ozzy</b> no computador, diga <i>"faz os orçamentos pendentes"</i>. O orçamento pronto chega aqui no Telegram.\n\n<i>Errado? /desfazer</i>`);
       return new Response("ok");
     }
     if (text.startsWith("/")) { await say(chat, "Não conheço esse comando. /ajuda"); return new Response("ok"); }
