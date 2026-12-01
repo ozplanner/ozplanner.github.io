@@ -24,7 +24,27 @@ const OZ = {
   fuso: 'America/Recife'
 };
 
-const DEFAULT_NICHES = ['Eventos', 'Estética', 'Advocacia', 'Ótica', 'Moda', 'Seguros', 'Topografia', 'Marketing digital'];
+// Em alta: só o nicho do Matheus (não o dos clientes). Google Notícias, filtrado por fontes confiáveis.
+// Manchetes de sites internacionais são traduzidas para o português. Nada vem do X/Twitter.
+const FONTES_BR = ['g1.globo.com', 'globo.com', 'tecnoblog.net', 'canaltech.com.br', 'tecmundo.com.br', 'olhardigital.com.br', 'techtudo.com.br',
+  'meioemensagem.com.br', 'b9.com.br', 'propmark.com.br', 'adnews.com.br', 'mobiletime.com.br', 'telaviva.com.br', 'exame.com',
+  'estadao.com.br', 'folha.uol.com.br', 'uol.com.br', 'cnnbrasil.com.br', 'bbc.com'];
+const FONTES_EN = ['theverge.com', 'techcrunch.com', 'socialmediatoday.com', 'engadget.com', 'adweek.com', 'reuters.com',
+  'petapixel.com', 'nofilmschool.com', 'wired.com', '9to5mac.com', 'businessinsider.com', 'cnbc.com'];
+const MEUS_NICHOS = [
+  { nome: 'Edição de vídeo', dias: 7,
+    pt: 'intitle:CapCut OR intitle:"Premiere Pro" OR intitle:"DaVinci Resolve" OR intitle:"After Effects" OR intitle:"edição de vídeo" OR intitle:Adobe',
+    en: 'intitle:CapCut OR intitle:"Premiere Pro" OR intitle:"DaVinci Resolve" OR intitle:"After Effects" OR intitle:"video editing"' },
+  { nome: 'Redes sociais', dias: 2,
+    pt: 'intitle:Instagram OR intitle:TikTok OR intitle:Reels OR intitle:"YouTube Shorts" OR intitle:Threads',
+    en: 'intitle:Instagram OR intitle:TikTok OR intitle:Reels OR intitle:"YouTube Shorts"' },
+  { nome: 'Criadores de conteúdo', dias: 4,
+    pt: 'intitle:"criadores de conteúdo" OR intitle:"creator economy" OR intitle:influenciadores OR intitle:"social media"',
+    en: 'intitle:"creator economy" OR intitle:"content creators" OR intitle:creators' },
+  { nome: 'Design', dias: 5,
+    pt: 'intitle:Canva OR intitle:Figma OR intitle:Photoshop OR intitle:"design gráfico" OR intitle:"motion design"',
+    en: 'intitle:Canva OR intitle:Figma OR intitle:Photoshop OR intitle:"Adobe Firefly"' }
+];
 
 function instalar() {
   ScriptApp.getProjectTriggers()
@@ -92,13 +112,15 @@ function enviarAgora() { enviarResumoDiario(); }
 function enviarResumoDiario() {
   const payload = lerOzzy();
   const data = payload.data || {};
-  const prefs = Object.assign({ tasks: true, events: true, commercial: true, trends: true, niches: DEFAULT_NICHES, email: '' }, (data.settings || {}).digest || {});
+  const prefs = Object.assign({ tasks: true, events: true, commercial: true, trends: true, email: '' }, (data.settings || {}).digest || {});
   const to = prefs.email || payload.email;
   const today = Utilities.formatDate(new Date(), OZ.fuso, 'yyyy-MM-dd');
   const addDays = n => Utilities.formatDate(new Date(Date.now() + n * 86400000), OZ.fuso, 'yyyy-MM-dd');
 
   const sections = [];
   let urgent = 0;
+  const alerts = []; // [nível, texto] — vira o assunto e o topo do e-mail
+  const tname = t => t.title + (clientName(data, t.clientId) ? ' (' + clientName(data, t.clientId) + ')' : '');
 
   if (prefs.tasks) {
     const open = (data.tasks || []).filter(t => t.status !== 'Concluído');
@@ -113,6 +135,13 @@ function enviarResumoDiario() {
     urgent += waiting.length;
     if (waiting.length) sections.push(block('⏳ Aprovações paradas', waiting.map(t => ['Cobrar', '#f8b85a', `${esc(t.title)} <span style="color:#8d8d92">· ${esc(clientName(data, t.clientId) || '')} · há ${daysAgo(t.sentForApprovalAt || t.updatedAt || t.created)} dias</span>`]), ''));
     const dated = open.filter(t => t.due && !priority.includes(t));
+    const allLate = open.filter(t => t.due && t.due < today).sort((a, b) => a.due.localeCompare(b.due));
+    const allToday = open.filter(t => t.due === today);
+    const allTomorrow = open.filter(t => t.due === addDays(1));
+    allLate.forEach(t => alerts.push([0, `ATRASADA: ${tname(t)} — venceu ${fmt(t.due)}`]));
+    allToday.forEach(t => alerts.push([1, `VENCE HOJE: ${tname(t)}`]));
+    allTomorrow.forEach(t => alerts.push([2, `Vence amanhã: ${tname(t)}`]));
+    waiting.forEach(t => alerts.push([3, `Cobrar aprovação: ${tname(t)}`]));
     const late = dated.filter(t => t.due < today);
     const now = dated.filter(t => t.due === today);
     const soon = dated.filter(t => t.due > today && t.due <= addDays(3));
@@ -130,6 +159,7 @@ function enviarResumoDiario() {
       .sort((a, b) => (a.date + (a.time || '')).localeCompare(b.date + (b.time || '')));
     const rows = evs.map(e => [e.date === today ? 'Hoje' : 'Amanhã', e.date === today ? '#ff5a00' : '#88a8ff', `${e.time ? esc(e.time) + ' · ' : ''}${esc(e.title)} <span style="color:#8d8d92">· ${esc(e.type || 'Compromisso')}</span>`]);
     urgent += evs.filter(e => e.date === today).length;
+    evs.filter(e => e.date === today).forEach(e => alerts.push([1, `HOJE${e.time ? ' ' + e.time : ''}: ${e.title}`]));
     sections.push(block('Lembretes', rows, 'Nada agendado para hoje e amanhã.'));
   }
 
@@ -145,14 +175,28 @@ function enviarResumoDiario() {
     sections.push(block('Comercial', rows, 'Nenhum lead novo e nenhum retorno marcado para hoje.'));
   }
 
-  if (prefs.trends) sections.push(trendsBlock(prefs.niches && prefs.niches.length ? prefs.niches : DEFAULT_NICHES));
+  if (prefs.trends) sections.push(trendsBlock(MEUS_NICHOS));
 
   const dateLabel = Utilities.formatDate(new Date(), OZ.fuso, "dd/MM");
-  const subject = urgent ? `Ozzy · ${urgent} item(ns) pedem sua atenção hoje (${dateLabel})` : `Ozzy · seu resumo de ${dateLabel}`;
+  alerts.sort((a, b) => a[0] - b[0]);
+  // Assunto já diz o principal (dá pra ler sem abrir o e-mail)
+  let subject;
+  if (alerts.length) {
+    const first = alerts[0][1];
+    const icon = alerts[0][0] === 0 ? '🔴' : alerts[0][0] === 1 ? '🟠' : '🟡';
+    subject = `${icon} ${first}${alerts.length > 1 ? ` (+${alerts.length - 1})` : ''}`;
+  } else {
+    subject = `✅ Ozzy ${dateLabel}: tudo em dia`;
+  }
+  const colors = ['#e76b70', '#ff5a00', '#f8b85a', '#f8b85a'];
+  const topBox = alerts.length
+    ? `<div style="background:#1d1111;border:1px solid #e76b7055;border-radius:16px;padding:18px 22px;margin-bottom:14px"><h2 style="margin:0 0 10px;font-size:16px">Atenção agora</h2>${alerts.map(([lv, txt]) => `<p style="margin:0 0 8px;font-size:15px;font-weight:700;color:${colors[lv]}">${esc(txt)}</p>`).join('')}</div>`
+    : `<div style="background:#101a14;border:1px solid #33bd8355;border-radius:16px;padding:18px 22px;margin-bottom:14px"><p style="margin:0;font-size:15px;font-weight:700;color:#33bd83">Nada atrasado e nada vencendo hoje ou amanhã.</p></div>`;
   const html = `<div style="background:#0a0a0a;padding:28px 12px;font-family:Inter,Arial,sans-serif;color:#f5f5f5">
     <div style="max-width:620px;margin:0 auto">
       <p style="margin:0;color:#ff5a00;font-size:11px;letter-spacing:.14em;font-weight:800">OZZY · RESUMO DO DIA</p>
-      <h1 style="margin:6px 0 22px;font-size:26px;letter-spacing:-.03em">Bom dia, Matheus<span style="color:#ff5a00">.</span></h1>
+      <h1 style="margin:6px 0 18px;font-size:22px;letter-spacing:-.03em">Bom dia, Matheus<span style="color:#ff5a00">.</span></h1>
+      ${topBox}
       ${sections.join('')}
       <p style="text-align:center;margin:26px 0 0"><a href="${OZ.appUrl}" style="background:#ff5a00;color:#fff;text-decoration:none;padding:12px 20px;border-radius:10px;font-weight:700;font-size:14px">Abrir o Ozzy</a></p>
       <p style="color:#6c6c72;font-size:11px;text-align:center;margin-top:22px">Você recebe este e-mail porque ligou os avisos no Ozzy. Para mudar o que aparece, vá em Configurações > Avisos por e-mail.</p>
@@ -162,32 +206,42 @@ function enviarResumoDiario() {
 
 /* ---------- Em alta ---------- */
 function trendsBlock(niches) {
+  const fetchNews = (q, dias, hl, gl, ceid, fontes) => {
+    const url = 'https://news.google.com/rss/search?q=' + encodeURIComponent(q + ' when:' + dias + 'd') + '&hl=' + hl + '&gl=' + gl + '&ceid=' + ceid;
+    const xml = UrlFetchApp.fetch(url, { muteHttpExceptions: true }).getContentText();
+    return XmlService.parse(xml).getRootElement().getChild('channel').getChildren('item').map(i => {
+      const src = i.getChild('source');
+      const srcUrl = src && src.getAttribute('url') ? src.getAttribute('url').getValue() : '';
+      const fonte = src ? src.getText() : '';
+      let title = i.getChildText('title');
+      const cut = title.lastIndexOf(' - ' + fonte);
+      if (fonte && cut > 0) title = title.slice(0, cut);
+      return { title, link: i.getChildText('link'), fonte, srcUrl };
+    }).filter(it => fontes.some(d => it.srcUrl.indexOf(d) >= 0));
+  };
   let html = '';
-  try {
-    const xml = UrlFetchApp.fetch('https://trends.google.com/trending/rss?geo=BR', { muteHttpExceptions: true }).getContentText();
-    const items = XmlService.parse(xml).getRootElement().getChild('channel').getChildren('item').slice(0, 8);
-    const ht = XmlService.getNamespace('ht', 'https://trends.google.com/trending/rss');
-    html += `<p style="margin:0 0 8px;color:#8d8d92;font-size:12px">Buscas em alta no Brasil agora</p><p style="margin:0 0 16px;line-height:2">${items.map(i => {
-      const traffic = i.getChild('approx_traffic', ht);
-      return `<span style="display:inline-block;background:#1b1b1c;border:1px solid #29292c;border-radius:999px;padding:3px 10px;margin:0 4px 4px 0;font-size:12px">${esc(i.getChildText('title'))}${traffic ? ' <span style="color:#ff8845">' + esc(traffic.getText()) + '</span>' : ''}</span>`;
-    }).join('')}</p>`;
-  } catch (e) { html += '<p style="color:#8d8d92;font-size:12px">Google Trends indisponível hoje.</p>'; }
-
-  niches.slice(0, 10).forEach(n => {
+  niches.forEach(n => {
+    const seen = {};
+    let items = [];
+    try { items = fetchNews(n.pt, n.dias, 'pt-BR', 'BR', 'BR:pt-419', FONTES_BR).slice(0, 2); } catch (e) {}
     try {
-      const url = 'https://news.google.com/rss/search?q=' + encodeURIComponent(n + ' when:1d') + '&hl=pt-BR&gl=BR&ceid=BR:pt-419';
-      const xml = UrlFetchApp.fetch(url, { muteHttpExceptions: true }).getContentText();
-      const items = XmlService.parse(xml).getRootElement().getChild('channel').getChildren('item').slice(0, 3);
-      if (!items.length) return;
-      html += `<p style="margin:14px 0 6px;font-weight:800;font-size:13px;color:#ff8845">${esc(n)}</p>` + items.map(i =>
-        `<p style="margin:0 0 6px;font-size:13px;line-height:1.45"><a href="${esc(i.getChildText('link'))}" style="color:#f5f5f5;text-decoration:none">${esc(i.getChildText('title'))}</a></p>`).join('');
-    } catch (e) { /* nicho sem notícias hoje */ }
+      fetchNews(n.en, n.dias, 'en-US', 'US', 'US:en', FONTES_EN).slice(0, 3 - items.length).forEach(it => {
+        try { it.title = LanguageApp.translate(it.title, 'en', 'pt'); } catch (e) {}
+        items.push(it);
+      });
+    } catch (e) {}
+    items = items.filter(it => { const k = it.title.toLowerCase().slice(0, 40); if (seen[k]) return false; seen[k] = 1; return true; });
+    if (!items.length) return;
+    html += `<p style="margin:14px 0 6px;font-weight:800;font-size:13px;color:#ff8845">${esc(n.nome)}</p>` + items.map(it =>
+      `<p style="margin:0 0 7px;font-size:13px;line-height:1.45"><a href="${esc(it.link)}" style="color:#f5f5f5;text-decoration:none">${esc(it.title)}</a> <span style="color:#6c6c72">· ${esc(it.fonte)}</span></p>`).join('');
   });
-  return `<div style="background:#151516;border:1px solid #29292c;border-radius:16px;padding:20px 22px;margin-bottom:14px"><h2 style="margin:0 0 12px;font-size:16px">Em alta nos seus nichos</h2>${html}<p style="margin:12px 0 0;color:#6c6c72;font-size:11px">Ideias de pauta: assuntos que as pessoas estão buscando e lendo hoje.</p></div>`;
+  if (!html) html = '<p style="color:#8d8d92;font-size:13px">Nada novo no seu nicho nos últimos dias.</p>';
+  return `<div style="background:#151516;border:1px solid #29292c;border-radius:16px;padding:20px 22px;margin-bottom:14px"><h2 style="margin:0 0 4px;font-size:16px">Em alta no seu nicho</h2>${html}<p style="margin:12px 0 0;color:#6c6c72;font-size:11px">Só fontes confiáveis (G1, Tecnoblog, Canaltech, Meio &amp; Mensagem, The Verge, TechCrunch…). Manchetes de fora traduzidas.</p></div>`;
 }
 
 /* ---------- Utilitários ---------- */
 function block(title, rows, emptyText) {
+  if (!rows.length) return '';
   const body = rows.length
     ? rows.map(([tag, color, text]) => `<tr><td style="padding:7px 10px 7px 0;vertical-align:top;white-space:nowrap"><span style="background:${color}22;color:${color};border-radius:6px;padding:2px 8px;font-size:11px;font-weight:800">${tag}</span></td><td style="padding:7px 0;font-size:14px;line-height:1.45">${text}</td></tr>`).join('')
     : `<tr><td style="color:#8d8d92;font-size:13px;padding:4px 0">${emptyText}</td></tr>`;
