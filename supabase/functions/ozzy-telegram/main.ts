@@ -69,7 +69,8 @@ function commercialReply(cr: NonNullable<ReturnType<typeof commercialUpdate>>) {
   const items = cr.items.map((i) => `• ${esc(i.name)}${i.created ? "" : ` <i>(${esc(i.prev || "")} → ${esc(cr.stage)})</i>`}`).join("\n");
   const done = cr.doneTasks.length ? `\n\n☑️ Concluí ${cr.doneTasks.length === 1 ? "o lembrete" : "os lembretes"}:\n${cr.doneTasks.map((t) => `• ${esc(t.title)}`).join("\n")}` : "";
   const follow = cr.stage === "Proposta enviada" && cr.items.some((i) => i.created) ? "\n📅 Retorno marcado para daqui a 3 dias (aparece no e-mail)." : "";
-  return `💼 <b>Comercial: ${esc(cr.stage)}</b>\n${items}${follow}${done}\n\n<i>Errado? /desfazer</i>`;
+  const svc = cr.service ? `\n🧾 ${esc(cr.service)}` : "";
+  return `💼 <b>Comercial: ${esc(cr.stage)}</b>\n${items}${svc}${follow}${done}\n\n<i>Errado? /desfazer</i>`;
 }
 
 const HELP = `Me manda a tarefa do jeito que você falaria:
@@ -118,6 +119,15 @@ Deno.serve(async (req) => {
     const chatId = w.data?.settings?.telegram?.chatId;
     const body = await req.json().catch(() => ({}));
     // O agente também pode lançar avisos comerciais: { action: "comercial", text: "enviei o orçamento da Raquel" }
+    if (body.action === "desfazer-comercial") {
+      const data = w.data || {};
+      const last = data.settings?.telegram?.last;
+      if (last?.kind !== "commercial") return new Response(JSON.stringify({ ok: false, erro: "o último registro não é comercial" }), { status: 409 });
+      commercialUndo(data, last);
+      delete data.settings.telegram.last;
+      await saveWorkspace(w.owner_id, data);
+      return new Response(JSON.stringify({ ok: true, desfeito: last.title }), { headers: { "Content-Type": "application/json; charset=utf-8" } });
+    }
     if (body.action === "comercial") {
       const data = w.data || {};
       const cr = commercialUpdate(data, String(body.text || "").slice(0, 500), () => crypto.randomUUID());

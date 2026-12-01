@@ -10,7 +10,8 @@ export type CommercialResult = {
   stage: Stage;
   items: { id: string; name: string; created: boolean; prev?: string }[];
   doneTasks: { id: string; title: string }[];
-  undo: { kind: "commercial"; title: string; created: string[]; moved: { id: string; prev: string }[]; done: string[] };
+  undo: { kind: "commercial"; title: string; created: string[]; moved: { id: string; prev: string; snap?: any }[]; done: string[] };
+  service: string;
 };
 
 const nrm = (s: string) => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[“”"'‘’]/g, "").trim();
@@ -52,6 +53,46 @@ const FILLER = [
 const LEAD = /^(e|de|da|do|das|dos|para|pra|pro|ao|à|a|o|com|na|no|pela|pelo|que|um|uma|:|,|-|\.)\s+/i;
 const TAIL = /\s+(e|de|da|do|para|pra|pro|com|na|no|que|a|o)$/i;
 
+// Minúsculo e sem acento, com o MESMO tamanho do texto original (para achar posições).
+const flat = (s: string) => [...s].map((c) => (c.length === 1 ? c.normalize("NFD")[0] : c).toLowerCase()).join("");
+
+// O verbo do aviso. Quem vem ANTES é o cliente ("Raquel fechou ..."); depois vêm cliente ou serviços.
+const TRIGGER = /\b(entrou em contato|me chamou|nao fechou|nao vai fechar|fechei com|fechamos com|fechou com|fecharam com|negociando com|esta em prospeccao|estao em prospeccao|em prospeccao|esta em negociacao|em negociacao|virou cliente|fechou|fecharam|fechei|fechamos|entrou|entraram|aprovou|aprovaram|contratou|contrataram|assinou|assinaram|enviei|mandei|enviamos|mandamos|passei|repassei|desistiu|desistiram|cancelou|cancelaram|recusou|recusaram|negociando|prospectando|prospectei)\b/;
+// Onde começam os serviços/valores: "o contrato", "no valor de", "R$", "2h", "4 vídeos"...
+const SERVICE = /(\b(o |um |a )?(contrato|pacote|plano)\b|\bno valor\b|\bvalor\b|r\$|\b\d+\s*(h|horas?|videos?|fotos?|reels|artes?|posts?|carrosse(l|is)|stories|cards?|edicoes|diarias?)\b|\bservicos?\b)/;
+
+function serviceOf(s: string): string {
+  if (!s.trim()) return "";
+  const custom = /personalizad/i.test(s);
+  let t = s.replace(/[“”"‘’]/g, " ")
+    .replace(U(/\b(pelo|no|na|via) (whats|whatsapp|zap|direct|insta|instagram|telefone|site)\b/gi), " ")
+    .replace(U(/\b(por|de|a|no valor( total)?( de)?)?\s*R\$\s*[\d.,]+(\s*(mil|reais))?/gi), " ")
+    .replace(U(/\bno valor( total)?( de)?\b/gi), " ").replace(/R?\$\s*[\d.,]+(\s*(mil|reais))?/gi, " ")
+    .replace(U(/\b(o |um |a )?(contrato|pacote|plano)( personalizad[oa])?\b/gi), " ").replace(U(/\bpersonalizad[oa]\b/gi), " ")
+    .replace(U(/\bcapita[cç][aã]o\b/gi), "captação");
+  const items = t.split(U(/\s*(?:,|;|\+|\be\b)\s*/i)).map((p) => {
+    let x = p.replace(/\s+/g, " ").trim().replace(/[.!?:…]+$/g, "").trim();
+    for (let i = 0; i < 4; i++) x = x.replace(LEAD, "").replace(TAIL, "").trim();
+    return x;
+  }).filter((x) => x.length >= 2 && /\p{L}/u.test(x));
+  if (!items.length) return custom ? "Personalizado" : "";
+  const list = items.join(" + ");
+  return ((custom ? "Personalizado: " : "") + list.charAt(0).toUpperCase() + list.slice(1)).slice(0, 160);
+}
+
+/** Separa cliente(s) e serviços: "Raquel fechou o contrato de 2h de captação, 4 vídeos e fotos" -> [Raquel] + serviços. */
+export function dealOf(text: string): { names: string[]; service: string } {
+  const f = flat(text);
+  const m = TRIGGER.exec(f);
+  if (!m) return { names: names(text), service: "" };
+  const before = text.slice(0, m.index), after = text.slice(m.index + m[0].length);
+  const fromBefore = names(before);
+  if (fromBefore.length) return { names: fromBefore, service: serviceOf(after) };
+  const sm = SERVICE.exec(flat(after));
+  const namePart = sm ? after.slice(0, sm.index) : after;
+  return { names: names(namePart), service: sm ? serviceOf(after.slice(sm.index)) : "" };
+}
+
 function names(text: string): string[] {
   let t = " " + text.replace(/[“”"‘’]/g, " ").replace(/\s+/g, " ") + " ";
   for (const re of FILLER) t = t.replace(U(re), " ");
@@ -91,30 +132,32 @@ export function commercialStage(text: string): Stage | null {
 export function commercialUpdate(data: any, text: string, newId: () => string, now = new Date()): CommercialResult | null {
   const stage = commercialStage(text);
   if (!stage) return null;
-  const list = names(text);
+  const deal = dealOf(text);
+  const list = deal.names;
   if (!list.length) return null;
   const nowIso = now.toISOString();
   const today = new Date(now.getTime() - 3 * 3600_000).toISOString().slice(0, 10);
   const comp = companyOf(data, text);
   const value = list.length === 1 ? (text.match(/R?\$\s*([\d.]+(?:,\d{1,2})?)/) || [])[1] : undefined;
   const ops: any[] = (data.opportunities ||= []);
-  const res: CommercialResult = { stage, items: [], doneTasks: [], undo: { kind: "commercial", title: "", created: [], moved: [], done: [] } };
+  const res: CommercialResult = { stage, service: deal.service, items: [], doneTasks: [], undo: { kind: "commercial", title: "", created: [], moved: [], done: [] } };
 
   for (const name of list) {
     const key = nrm(name);
     const found = ops.find((o) => { const k = nrm(o.name || ""); return k === key || (key.length >= 4 && (k.includes(key) || key.includes(k)) && k.length >= 4); });
     if (found) {
       const prev = found.status || "Novo contato";
-      res.undo.moved.push({ id: found.id, prev });
+      res.undo.moved.push({ id: found.id, prev, snap: structuredClone(found) });
       found.status = stage;
       found.updatedAt = nowIso;
-      if (value && !Number(found.value)) found.value = Math.max(0, Number(value.replace(/\./g, "").replace(",", ".")) || 0);
+      if (value) found.value = Math.max(0, Number(value.replace(/\./g, "").replace(",", ".")) || 0);
+      if (deal.service) found.service = deal.service;
       found.notes = `${found.notes ? found.notes + "\n" : ""}${today.split("-").reverse().join("/")}: ${stage} (Telegram)`;
       res.items.push({ id: found.id, name: found.name, created: false, prev });
     } else {
       const id = newId();
       ops.push({
-        id, name: name.slice(0, 110), companyId: comp, contact: "", service: "",
+        id, name: name.slice(0, 110), companyId: comp, contact: "", service: deal.service,
         value: value ? Math.max(0, Number(value.replace(/\./g, "").replace(",", ".")) || 0) : 0,
         nextContact: stage === "Proposta enviada" ? new Date(Date.parse(today) + 3 * 86400_000).toISOString().slice(0, 10) : "",
         status: stage, notes: `Criada pelo Telegram: "${text.slice(0, 300)}"`, created: nowIso, updatedAt: nowIso,
@@ -146,6 +189,6 @@ export function commercialUpdate(data: any, text: string, newId: () => string, n
 /** Desfaz o último aviso comercial. */
 export function commercialUndo(data: any, u: CommercialResult["undo"]) {
   data.opportunities = (data.opportunities || []).filter((o: any) => !u.created.includes(o.id));
-  for (const m of u.moved) { const o = (data.opportunities || []).find((x: any) => x.id === m.id); if (o) o.status = m.prev; }
+  for (const m of u.moved) { const o = (data.opportunities || []).find((x: any) => x.id === m.id); if (o) { if (m.snap) { for (const k of Object.keys(o)) delete o[k]; Object.assign(o, m.snap); } else o.status = m.prev; } }
   for (const id of u.done) { const t = (data.tasks || []).find((x: any) => x.id === id); if (t) t.status = "A fazer"; }
 }
