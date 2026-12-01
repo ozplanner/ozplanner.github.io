@@ -4,6 +4,8 @@
  * Roda na sua conta Google (script.google.com).
  *  - Todo dia às 7h: e-mail com prioridades (postagens a programar, prazos),
  *    aprovações paradas, lembretes, leads e assuntos em alta por nicho.
+ *  - Todo dia às 12h: SÓ se houver tarefa de prioridade alta vencendo hoje
+ *    (ou atrasada) e ainda não concluída, um aviso curto de atenção.
  *  - A cada 3 horas: copia tarefas com prazo e compromissos para a agenda
  *    "Ozzy" do Google Agenda, com lembrete no celular e por e-mail
  *    (postagens e prioridade alta avisam no dia anterior).
@@ -24,6 +26,7 @@ const OZ = {
   anonKey: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFodGhibXBncXdydXFscGpjdHJkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ0OTYzNDMsImV4cCI6MjExMDA3MjM0M30.0DJBKfjnEMUjwdw-7-FsGatIYfl-y-F2FSpCL3cHpFY',
   appUrl: 'https://ozzyapp.github.io/',
   hora: 7,
+  horaAlerta: 12, // aviso de atenção: prioridade alta ainda aberta no dia
   fuso: 'America/Recife'
 };
 
@@ -51,12 +54,47 @@ const MEUS_NICHOS = [
 
 function instalar() {
   ScriptApp.getProjectTriggers()
-    .filter(t => ['enviarResumoDiario', 'sincronizarAgenda'].includes(t.getHandlerFunction()))
+    .filter(t => ['enviarResumoDiario', 'sincronizarAgenda', 'enviarAlertaMeioDia'].includes(t.getHandlerFunction()))
     .forEach(t => ScriptApp.deleteTrigger(t));
   ScriptApp.newTrigger('enviarResumoDiario').timeBased().everyDays(1).atHour(OZ.hora).inTimezone(OZ.fuso).create();
+  ScriptApp.newTrigger('enviarAlertaMeioDia').timeBased().everyDays(1).atHour(OZ.horaAlerta).inTimezone(OZ.fuso).create();
   ScriptApp.newTrigger('sincronizarAgenda').timeBased().everyHours(3).create();
   sincronizarAgenda();
-  Logger.log('Pronto: resumo todo dia por volta das ' + OZ.hora + 'h e agenda "Ozzy" atualizada a cada 3 horas.');
+  Logger.log('Pronto: resumo todo dia por volta das ' + OZ.hora + 'h, aviso de urgentes às ' + OZ.horaAlerta + 'h (só se houver) e agenda "Ozzy" a cada 3 horas.');
+}
+
+/* ---------- Aviso do meio-dia: só prioridade alta que vence hoje (ou atrasada) e ainda não foi concluída ---------- */
+function urgentesAbertas(data, today) {
+  return (data.tasks || []).filter(t => t.status !== 'Concluído' && t.priority === 'Alta' && t.due && t.due <= today)
+    .sort((a, b) => a.due.localeCompare(b.due));
+}
+function alertaHtml(data, list, today) {
+  const rows = list.map(t => {
+    const late = t.due < today;
+    const client = clientName(data, t.clientId) || 'Interna';
+    return `<p style="margin:0 0 10px;font-size:15px;font-weight:700;color:${late ? '#e76b70' : '#ff5a00'}">${esc(t.title)}<br><span style="font-size:12px;font-weight:500;color:#8d8d92">${esc(client)} · ${late ? 'atrasada desde ' + fmt(t.due) : 'vence hoje'}${t.status && t.status !== 'A fazer' ? ' · ' + esc(t.status) : ''}</span></p>`;
+  }).join('');
+  return `<div style="background:#0a0a0a;padding:28px 12px;font-family:Inter,Arial,sans-serif;color:#f5f5f5"><div style="max-width:620px;margin:0 auto">
+    <p style="margin:0 0 14px;color:#ff5a00;font-size:11px;letter-spacing:.14em;font-weight:800">OZZY · ATENÇÃO</p>
+    <div style="background:#1d1111;border:1px solid #e76b7055;border-radius:16px;padding:18px 22px">
+      <h2 style="margin:0 0 12px;font-size:16px">Ainda não concluída${list.length > 1 ? 's' : ''} hoje (prioridade alta)</h2>${rows}</div>
+    <p style="text-align:center;margin:22px 0 0"><a href="${OZ.appUrl}#tasks" style="background:#ff5a00;color:#fff;text-decoration:none;padding:12px 20px;border-radius:10px;font-weight:700;font-size:14px">Abrir tarefas</a></p>
+  </div></div>`;
+}
+function alertaAssunto(data, list) {
+  const t = list[0];
+  const c = clientName(data, t.clientId);
+  return `\u{26A0}\u{FE0F} ATENÇÃO: ${t.title}${c ? ' (' + c + ')' : ''} ainda não foi concluída${list.length > 1 ? ` (+${list.length - 1})` : ''}`;
+}
+function enviarAlertaMeioDia() {
+  const payload = lerOzzy();
+  const data = payload.data || {};
+  const prefs = Object.assign({ email: '' }, (data.settings || {}).digest || {});
+  const today = Utilities.formatDate(new Date(), OZ.fuso, 'yyyy-MM-dd');
+  const list = urgentesAbertas(data, today);
+  if (!list.length) return; // nada urgente aberto: não manda nada
+  GmailApp.sendEmail(prefs.email || payload.email, semEmojiGrande(alertaAssunto(data, list)), 'Abra este e-mail em um leitor com HTML.',
+    { htmlBody: emojiParaHtml(alertaHtml(data, list, today)), name: 'Ozzy' });
 }
 
 function lerOzzy() {
