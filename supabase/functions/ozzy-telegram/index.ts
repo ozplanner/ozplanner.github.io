@@ -1,0 +1,310 @@
+// OZZY — bot do Telegram (Supabase Edge Function, Deno). Sem IA, sem custo.
+// Mensagem livre -> tarefa/compromisso no Ozzy. Comandos: /hoje, /semana, /desfazer, /ajuda.
+// Segredo: TELEGRAM_BOT_TOKEN. Ligar: abrir .../functions/v1/ozzy-telegram?setup=1 uma vez.
+// Segurança: o Telegram manda um cabeçalho secreto (derivado do token) e só o 1º chat que falar com o bot fica ligado.
+// "Verify JWT" desta função fica DESLIGADO (o Telegram não manda login do Supabase).
+
+import { createClient } from "npm:@supabase/supabase-js@2";
+
+
+/* ======== leitor de mensagens (parse.ts) ======== */
+// Ozzy — leitor de mensagens em português (sem IA).
+// "amanhã finalizar roteiro da Avvistare urgente" -> tarefa com prazo, cliente e prioridade.
+// "sexta 15h gravação na WR" -> compromisso com hora.
+
+type Client = { id: string; name: string; companyId?: string };
+type Parsed = {
+  kind: "task" | "event";
+  title: string;
+  date: string; // AAAA-MM-DD ou ""
+  time: string; // HH:MM ou ""
+  priority: "Alta" | "Normal";
+  type: string;
+  clientId: string;
+  clientName: string;
+  companyHint: "" | "sozza" | "komunica";
+};
+
+const WEEKDAYS: [RegExp, number][] = [
+  [/\bdomingo\b/, 0], [/\bsegunda(-feira)?\b/, 1], [/\bter[cç]a(-feira)?\b/, 2], [/\bquarta(-feira)?\b/, 3],
+  [/\bquinta(-feira)?\b/, 4], [/\bsexta(-feira)?\b/, 5], [/\bs[aá]bado\b/, 6],
+];
+const MONTHS = ["janeiro", "fevereiro", "mar[cç]o", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
+
+const TYPES: [RegExp, string][] = [
+  [/\b(postar|postagem|publicar|agendar post|programar)\b/, "Programar postagem"],
+  [/\broteiros?\b/, "Roteiro"],
+  [/\b(grava[cç][aã]o|gravar|captar|capta[cç][aã]o)\b/, "Gravação"],
+  [/\breels?\b/, "Reels"],
+  [/\b(stories|story)\b/, "Story"],
+  [/\bcarross[eé]is?|carrossel\b/, "Carrossel"],
+  [/\bmotion\b/, "Motion"],
+  [/\b(arte|card|post est[aá]tico)\b/, "Arte estática"],
+  [/\b(editar|edi[cç][aã]o|v[ií]deo)\b/, "Vídeo"],
+  [/\b(reuni[aã]o|call|meet)\b/, "Reunião"],
+];
+
+const pad = (n: number) => String(n).padStart(2, "0");
+const iso = (d: Date) => `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
+const norm = (s: string) => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+
+/** "hoje" em Recife como data UTC à meia-noite */
+function todayRecife(now = new Date()): Date {
+  const r = new Date(now.getTime() - 3 * 3600_000);
+  return new Date(Date.UTC(r.getUTCFullYear(), r.getUTCMonth(), r.getUTCDate()));
+}
+const addDays = (d: Date, n: number) => new Date(d.getTime() + n * 86400_000);
+
+function parseMessage(raw: string, clients: Client[], now = new Date()): Parsed {
+  let text = " " + raw.trim().replace(/\s+/g, " ") + " ";
+  let low = text.toLowerCase();
+  const today = todayRecife(now);
+  let date = "", time = "";
+  const cut = (re: RegExp) => { text = text.replace(re, " "); low = text.toLowerCase(); };
+
+  // ---- hora: "às 15h", "15h30", "15:30", "as 9h"
+  let m = low.match(/\s(?:[aà]s?\s+)?([01]?\d|2[0-3])(?:h|:)([0-5]\d)?(?:min)?\b/);
+  if (m) { time = `${pad(+m[1])}:${m[2] ?? "00"}`; cut(new RegExp(m[0].replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i")); }
+
+  // ---- data
+  if ((m = low.match(/\bdepois de amanh[aã](?!\p{L})/u))) { date = iso(addDays(today, 2)); cut(/\bdepois de amanh[aã](?!\p{L})/iu); }
+  else if ((m = low.match(/\bamanh[aã](?!\p{L})/u))) { date = iso(addDays(today, 1)); cut(/\bamanh[aã](?!\p{L})/iu); }
+  else if ((m = low.match(/\bhoje\b/))) { date = iso(today); cut(/\bhoje\b/i); }
+  else if ((m = low.match(/\bem (\d{1,2}) dias?\b/))) { date = iso(addDays(today, +m[1])); cut(/\bem \d{1,2} dias?\b/i); }
+  else if ((m = low.match(/\b(?:dia\s+)?(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/))) {
+    let y = m[3] ? +m[3] : today.getUTCFullYear(); if (y < 100) y += 2000;
+    let d = new Date(Date.UTC(y, +m[2] - 1, +m[1]));
+    if (!m[3] && d < today) d = new Date(Date.UTC(y + 1, +m[2] - 1, +m[1]));
+    date = iso(d); cut(/\b(?:dia\s+)?\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b/i);
+  } else if ((m = low.match(new RegExp(`\\b(?:dia\\s+)?(\\d{1,2}) de (${MONTHS.join("|")})\\b`)))) {
+    const mi = MONTHS.findIndex((x) => new RegExp(`^${x}$`).test(m![2]));
+    let d = new Date(Date.UTC(today.getUTCFullYear(), mi, +m[1]));
+    if (d < today) d = new Date(Date.UTC(today.getUTCFullYear() + 1, mi, +m[1]));
+    date = iso(d); cut(new RegExp(`\\b(?:dia\\s+)?\\d{1,2} de (${MONTHS.join("|")})\\b`, "i"));
+  } else if ((m = low.match(/\bdia (\d{1,2})\b/))) {
+    const n = +m[1];
+    let d = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), n));
+    if (d < today) d = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + 1, n));
+    date = iso(d); cut(/\bdia \d{1,2}\b/i);
+  } else if (/\b(da|de|pra|para a|para)\s+(semana que vem|pr[oó]xima semana)\b/.test(low)) {
+    // "roteiros da semana que vem": a semana é o assunto; prazo = sexta desta semana
+    const toFri = (5 - today.getUTCDay() + 7) % 7;
+    date = iso(addDays(today, today.getUTCDay() === 6 ? 6 : toFri));
+  } else if (/\b(semana que vem|pr[oó]xima semana)\b/.test(low)) {
+    const toMon = ((8 - today.getUTCDay()) % 7) || 7;
+    date = iso(addDays(today, toMon)); cut(/\b(semana que vem|pr[oó]xima semana)\b/i);
+  } else {
+    for (const [re, wd] of WEEKDAYS) {
+      if (re.test(low)) {
+        let diff = (wd - today.getUTCDay() + 7) % 7;
+        if (diff === 0) diff = 7;
+        if (/\b(que vem|pr[oó]xim[ao])\b/.test(low) && diff < 7) { /* próxima sexta = a sexta que vem */ }
+        date = iso(addDays(today, diff));
+        cut(new RegExp(`\\b(na |no |nesta |neste |essa |esse |pr[oó]xim[ao] )?${re.source.replace(/\\b/g, "")}( que vem)?\\b`, "i"));
+        break;
+      }
+    }
+  }
+  if (time && !date) date = iso(today);
+
+  // ---- prioridade
+  let priority: "Alta" | "Normal" = "Normal";
+  if (/\b(urgente|importante|prioridade)\b|!{1,}\s*$/.test(low)) {
+    priority = "Alta"; cut(/\b(urgente|importante|prioridade( alta)?)\b/gi); text = text.replace(/!+\s*$/, " ");
+  }
+
+  // ---- empresa
+  let companyHint: Parsed["companyHint"] = "";
+  if (/\bkomunica( mais)?\b/.test(low)) companyHint = "komunica";
+  else if (/\bs[oō]zza( studio)?\b/i.test(low)) companyHint = "sozza";
+
+  // ---- cliente (nome cadastrado aparecendo no texto)
+  let clientId = "", clientName = "";
+  const nlow = norm(text);
+  const sorted = [...clients].sort((a, b) => b.name.length - a.name.length);
+  for (const c of sorted) {
+    const full = norm(c.name).trim();
+    const first = full.split(/\s+/)[0];
+    if (full.length >= 3 && nlow.includes(full)) { clientId = c.id; clientName = c.name; break; }
+    if (first.length >= 4 && new RegExp(`\\b${first}\\b`).test(nlow)) { clientId = c.id; clientName = c.name; break; }
+    const sig = c.name.trim().split(/\s+/)[0];
+    if (sig.length >= 2 && sig.length < 4 && sig === sig.toUpperCase() && new RegExp(`(^|\\s)${sig}(\\s|$|[.,!?])`).test(text)) { clientId = c.id; clientName = c.name; break; }
+  }
+
+  // ---- tipo
+  let type = "Outro";
+  for (const [re, t] of TYPES) if (re.test(norm(low)) || re.test(low)) { type = t; break; }
+
+  // ---- título limpo
+  let title = text
+    .replace(/\b(me lembra(r)? de|lembrar de|lembrete:?|lembrete de|tarefa:?|anota(r)?:?|coloca(r)?( uma)? (tarefa|atividade)( de| pra| para)?|preciso|tenho que|tenho de)\b/gi, " ")
+    .replace(/\s+/g, " ").trim()
+    .replace(/^(de|da|do|pra|para|que|e|,|-|:)\s+/i, "")
+    .replace(/\s+(de|da|do|pra|para|na|no|e|,|-)$/i, "");
+  if (!title) title = raw.trim();
+  title = title.charAt(0).toUpperCase() + title.slice(1);
+
+  const kind = time ? "event" : "task";
+  if (kind === "event" && type === "Outro") type = "Outro";
+  return { kind, title: title.slice(0, 140), date, time, priority, type, clientId, clientName, companyHint };
+}
+
+function fmtDate(isoDate: string): string {
+  if (!isoDate) return "sem prazo";
+  const [y, mo, d] = isoDate.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, mo - 1, d));
+  const wd = ["domingo", "segunda", "terça", "quarta", "quinta", "sexta", "sábado"][dt.getUTCDay()];
+  return `${wd} ${pad(d)}/${pad(mo)}`;
+}
+
+/* ======== bot ======== */
+const TOKEN = Deno.env.get("TELEGRAM_BOT_TOKEN") ?? "";
+const SELF_URL = `${Deno.env.get("SUPABASE_URL")}/functions/v1/ozzy-telegram`;
+const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
+
+const TASK_TYPES = ["Programar postagem", "Reels", "Story", "Carrossel", "Arte estática", "Vídeo", "Roteiro", "Gravação", "Motion", "Reunião", "Outro"];
+const EVENT_TYPES = ["Gravação", "Reunião", "Entrega", "Cobertura", "Outro"];
+const esc = (s: string) => String(s ?? "").replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]!));
+const isoOf = (d: Date) => `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
+
+async function secretOf(token: string) {
+  const h = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("ozzy:" + token));
+  return [...new Uint8Array(h)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+async function tg(method: string, body: unknown) {
+  const r = await fetch(`https://api.telegram.org/bot${TOKEN}/${method}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  return r.json();
+}
+const say = (chat: number, text: string) => tg("sendMessage", { chat_id: chat, text, parse_mode: "HTML", disable_web_page_preview: true });
+
+async function loadWorkspace() {
+  const { data: tok } = await db.from("oz_digest_tokens").select("owner_id").order("created_at", { ascending: true }).limit(1).maybeSingle();
+  if (!tok) throw new Error("sem dono");
+  const { data: w, error } = await db.from("oz_workspaces").select("owner_id,data").eq("owner_id", tok.owner_id).single();
+  if (error) throw error;
+  return w as { owner_id: string; data: any };
+}
+async function saveWorkspace(owner: string, data: unknown) {
+  const { error } = await db.from("oz_workspaces").update({ data, updated_at: new Date().toISOString() }).eq("owner_id", owner);
+  if (error) throw error;
+}
+
+function companyId(data: any, hint: string, client?: any) {
+  if (client?.companyId) return client.companyId;
+  const comps = data.companies || [];
+  const want = hint || "sozza";
+  const c = comps.find((c: any) => c.id === want || c.name.toLowerCase().replace("ō", "o").includes(want.slice(0, 4)));
+  return (c || comps[0] || { id: "sozza" }).id;
+}
+
+function agenda(data: any, days: number) {
+  const today = todayRecife();
+  const t0 = isoOf(today), tN = isoOf(new Date(today.getTime() + days * 86400_000));
+  const clientName = (id: string) => (data.clients || []).find((c: any) => c.id === id)?.name || "";
+  const open = (data.tasks || []).filter((t: any) => t.status !== "Concluído" && t.due);
+  const late = open.filter((t: any) => t.due < t0).sort((a: any, b: any) => a.due.localeCompare(b.due));
+  const next = open.filter((t: any) => t.due >= t0 && t.due <= tN).sort((a: any, b: any) => a.due.localeCompare(b.due));
+  const evs = (data.events || []).filter((e: any) => e.date >= t0 && e.date <= tN).sort((a: any, b: any) => (a.date + (a.time || "")).localeCompare(b.date + (b.time || "")));
+  const line = (t: any) => `• ${esc(t.title)}${clientName(t.clientId) ? " · " + esc(clientName(t.clientId)) : ""}${t.priority === "Alta" ? " 🔴" : ""}`;
+  const out: string[] = [];
+  if (late.length) out.push("<b>⚠️ Atrasadas</b>", ...late.map((t: any) => `${line(t)} (venceu ${fmtDate(t.due)})`), "");
+  const byDay: Record<string, string[]> = {};
+  next.forEach((t: any) => (byDay[t.due] ||= []).push(line(t)));
+  evs.forEach((e: any) => (byDay[e.date] ||= []).push(`• 🕒 ${e.time ? e.time + " " : ""}${esc(e.title)}`));
+  Object.keys(byDay).sort().forEach((d) => out.push(`<b>${d === t0 ? "Hoje" : fmtDate(d)}</b>`, ...byDay[d], ""));
+  return out.length ? out.join("\n").trim() : (days <= 1 ? "✅ Nada para hoje e nada atrasado." : "✅ Semana livre: nada com prazo nos próximos 7 dias.");
+}
+
+const HELP = `Me manda a tarefa do jeito que você falaria:
+• <i>amanhã finalizar roteiro da Avvistare</i>
+• <i>sexta 15h gravação na WR</i> (com hora vira compromisso)
+• <i>dia 10 cobrar orçamento da Raquel urgente</i>
+• <i>postar carrossel da Sōzza hoje</i>
+
+Datas: hoje, amanhã, sexta, dia 10, 10/12, 5 de janeiro, semana que vem.
+"urgente" ou "importante" = prioridade alta (avisa na véspera).
+
+/hoje · o que vence hoje e o que está atrasado
+/semana · próximos 7 dias
+/desfazer · apaga a última que eu anotei`;
+
+Deno.serve(async (req) => {
+  const url = new URL(req.url);
+  if (!TOKEN) return new Response("Falta o segredo TELEGRAM_BOT_TOKEN.", { status: 500 });
+  const secret = await secretOf(TOKEN);
+
+  // Ligar o webhook (abrir uma vez no navegador)
+  if (req.method === "GET" && url.searchParams.get("setup") === "1") {
+    const r = await tg("setWebhook", { url: SELF_URL, secret_token: secret, allowed_updates: ["message"], drop_pending_updates: true });
+    const me = await tg("getMe", {});
+    return new Response(r.ok ? `Pronto! Webhook ligado. Agora mande uma mensagem para @${me.result?.username} no Telegram.` : `Erro: ${JSON.stringify(r)}`,
+      { headers: { "Content-Type": "text/plain; charset=utf-8" } });
+  }
+  if (req.method !== "POST") return new Response("ok");
+  if (req.headers.get("x-telegram-bot-api-secret-token") !== secret) return new Response("forbidden", { status: 403 });
+
+  const upd = await req.json().catch(() => null);
+  const msg = upd?.message;
+  const chat: number | undefined = msg?.chat?.id;
+  const text: string = (msg?.text || "").trim();
+  if (!chat || !text) return new Response("ok");
+
+  try {
+    const w = await loadWorkspace();
+    const data = w.data || {};
+    data.settings ||= {};
+    const tgset = (data.settings.telegram ||= {});
+
+    // Só o primeiro chat que falar com o bot fica ligado ao Ozzy
+    if (!tgset.chatId) {
+      tgset.chatId = chat;
+      await saveWorkspace(w.owner_id, data);
+      await say(chat, `🔗 <b>Telegram conectado ao Ozzy!</b>\n\n${HELP}`);
+      if (!text.startsWith("/")) { /* segue e anota a 1ª mensagem também */ } else return new Response("ok");
+    } else if (tgset.chatId !== chat) {
+      await say(chat, "Este bot é privado.");
+      return new Response("ok");
+    }
+
+    const cmd = text.split(/\s+/)[0].toLowerCase().replace(/@.*$/, "");
+    if (cmd === "/start" || cmd === "/ajuda" || cmd === "/help") { await say(chat, HELP); return new Response("ok"); }
+    if (cmd === "/hoje") { await say(chat, agenda(data, 0)); return new Response("ok"); }
+    if (cmd === "/semana") { await say(chat, agenda(data, 7)); return new Response("ok"); }
+    if (cmd === "/desfazer") {
+      const last = tgset.last as { kind: string; id: string; title: string } | undefined;
+      if (!last) { await say(chat, "Não tem nada para desfazer."); return new Response("ok"); }
+      const key = last.kind === "event" ? "events" : "tasks";
+      data[key] = (data[key] || []).filter((x: any) => x.id !== last.id);
+      delete tgset.last;
+      await saveWorkspace(w.owner_id, data);
+      await say(chat, `↩️ Apaguei: <b>${esc(last.title)}</b>`);
+      return new Response("ok");
+    }
+    if (text.startsWith("/")) { await say(chat, "Não conheço esse comando. /ajuda"); return new Response("ok"); }
+
+    const clients: Client[] = (data.clients || []).map((c: any) => ({ id: c.id, name: c.name, companyId: c.companyId }));
+    const p = parseMessage(text, clients);
+    const client = (data.clients || []).find((c: any) => c.id === p.clientId);
+    const comp = companyId(data, p.companyHint, client);
+    const id = crypto.randomUUID();
+    if (p.kind === "event") {
+      (data.events ||= []).push({ id, title: p.title, date: p.date, time: p.time, type: EVENT_TYPES.includes(p.type) ? p.type : "Outro", companyId: comp, notes: "Criado pelo Telegram." });
+    } else {
+      (data.tasks ||= []).push({
+        id, title: p.title, clientId: p.clientId, companyId: comp, type: TASK_TYPES.includes(p.type) ? p.type : "Outro",
+        status: "A fazer", priority: p.priority, due: p.date, tags: [], attachments: [], checklist: [],
+        notes: "Criada pelo Telegram.", created: new Date().toISOString(),
+      });
+    }
+    tgset.last = { kind: p.kind, id, title: p.title };
+    await saveWorkspace(w.owner_id, data);
+
+    const compName = (data.companies || []).find((c: any) => c.id === comp)?.name || "";
+    const bits = [p.kind === "event" ? `📅 ${fmtDate(p.date)} às ${p.time}` : `📅 ${fmtDate(p.date)}`, p.type !== "Outro" ? p.type : "", p.clientName || compName].filter(Boolean);
+    await say(chat, `✅ <b>${p.kind === "event" ? "Compromisso" : "Tarefa"} anotado${p.kind === "event" ? "" : "a"}</b>\n${esc(p.title)}\n${esc(bits.join(" · "))}${p.priority === "Alta" ? "\n🔴 Prioridade alta (avisa na véspera)" : ""}${p.date ? "" : "\n<i>Sem data. Para dar prazo, mande de novo com \"amanhã\", \"sexta\", \"dia 10\"…</i>"}\n\n<i>Errado? /desfazer</i>`);
+  } catch (e) {
+    console.error(e);
+    await say(chat, "⚠️ Não consegui salvar no Ozzy agora. Tenta de novo em 1 minuto.");
+  }
+  return new Response("ok");
+});

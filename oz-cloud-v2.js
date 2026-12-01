@@ -9,6 +9,9 @@
   const overlay=$('#login-overlay');
   const initial={companies:[{id:'komunica',name:'Komunica Mais',color:'#5776ec',archived:false},{id:'sozza',name:'SOZZA STUDIO',color:'#ff5a00',archived:false}],clients:[],batches:[],tasks:[],events:[]};
   let client=null,user=null,mode='demo',saveQueue=Promise.resolve(),lastUpdated='';
+  // ids de tarefas/compromissos que o app já conhece (para distinguir "apagado aqui" de "criado lá fora")
+  let known=new Set();
+  const remember=d=>{known=new Set([...(d?.tasks||[]),...(d?.events||[])].map(x=>x&&x.id).filter(Boolean));};
 
   function dispatch(data){overlay.classList.add('hidden');window.dispatchEvent(new CustomEvent('oz-ready',{detail:{mode,user,data}}));}
   function errorMessage(error){console.error('[Ozzy]',error);msg.textContent=error?.message||'Não foi possível conectar. Confira a configuração do Supabase e tente novamente.';login.disabled=false;}
@@ -24,7 +27,7 @@
       let {data:workspace,error}=await client.from('oz_workspaces').select('data,updated_at').eq('owner_id',sessionUser.id).maybeSingle();
       if(error)throw error;
       if(!workspace){const created=await client.from('oz_workspaces').insert({owner_id:sessionUser.id,data:initial}).select('data').single();if(created.error)throw created.error;workspace=created.data;}
-      lastUpdated=workspace.updated_at||'';mode='cloud';dispatch(workspace.data);
+      lastUpdated=workspace.updated_at||'';remember(workspace.data);mode='cloud';dispatch(workspace.data);
     }catch(error){errorMessage(error)}
   }
   async function signIn(){
@@ -39,11 +42,25 @@
   }
   function save(data){
     if(mode!=='cloud'||!user||!client)return;
-    const copy=structuredClone(data);
     saveQueue=saveQueue.then(async()=>{
+      const copy=structuredClone(data);
+      // Junta o que chegou de fora (bot do Telegram, agente /ozzy) antes de salvar, para não sobrescrever
+      let merged=false;
+      try{
+        const {data:w}=await client.from('oz_workspaces').select('data,updated_at').eq('owner_id',user.id).maybeSingle();
+        if(w&&w.data&&w.updated_at&&(!lastUpdated||new Date(w.updated_at)>new Date(lastUpdated))){
+          for(const key of ['tasks','events']){
+            const local=new Set((copy[key]||[]).map(x=>x.id));
+            for(const item of (w.data[key]||[])){
+              if(item&&item.id&&!local.has(item.id)&&!known.has(item.id)){(copy[key]||(copy[key]=[])).push(item);(data[key]||(data[key]=[])).push(structuredClone(item));merged=true;}
+            }
+          }
+          if(w.data.settings&&w.data.settings.telegram){copy.settings=copy.settings||{};copy.settings.telegram=w.data.settings.telegram;data.settings=data.settings||{};data.settings.telegram=structuredClone(w.data.settings.telegram);}
+        }
+      }catch(e){console.warn('[Ozzy] merge',e)}
       const stamp=new Date().toISOString();
       const {error}=await client.from('oz_workspaces').upsert({owner_id:user.id,data:copy,updated_at:stamp},{onConflict:'owner_id'});
-      if(!error)lastUpdated=stamp;
+      if(!error){lastUpdated=stamp;remember(copy);if(merged)window.dispatchEvent(new CustomEvent('oz-remote',{detail:{data:copy}}));}
       if(error)throw error;
     }).catch(error=>{console.error('Falha ao salvar no Supabase:',error);announce('Erro de sincronização! Exporte um backup e confira sua conexão.');});
     return saveQueue;
@@ -54,7 +71,7 @@
       await saveQueue;
       const {data:w,error}=await client.from('oz_workspaces').select('data,updated_at').eq('owner_id',user.id).maybeSingle();
       if(error||!w||!w.updated_at||!lastUpdated)return;
-      if(new Date(w.updated_at)>new Date(lastUpdated)){lastUpdated=w.updated_at;window.dispatchEvent(new CustomEvent('oz-remote',{detail:{data:w.data}}));}
+      if(new Date(w.updated_at)>new Date(lastUpdated)){lastUpdated=w.updated_at;remember(w.data);window.dispatchEvent(new CustomEvent('oz-remote',{detail:{data:w.data}}));}
     }catch(e){console.warn('[Ozzy] refresh',e)}
   }
   document.addEventListener('visibilitychange',refreshIfChanged);
