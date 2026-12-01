@@ -14,7 +14,7 @@ function setTheme(theme){
  let commercialSearch='',commercialFilters=false;
 let persistenceMode='demo';
 let cloudUser=null;
-const statuses=['A fazer','Roteiro','Aguardando gravação','Em edição ou criação','Aguardando aprovação','Ajustes','Concluído'];
+const statuses=['A fazer','Em andamento','Aguardando gravação','Aguardando aprovação','Ajustes','Concluído'];
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const today=()=>new Date().toISOString().slice(0,10);
 const dateLabel=d=>d?new Date(`${d}T12:00:00`).toLocaleDateString('pt-BR',{day:'2-digit',month:'short',year:'numeric'}):'Sem prazo';
@@ -47,7 +47,7 @@ function tasks(){return db.tasks.filter(x=>inOrg(x))}
 function events(){return db.events.filter(x=>inOrg(x))}
  function opportunities(){return (db.opportunities||[]).filter(x=>inOrg(x))}
 function progress(batchId){const list=db.tasks.filter(t=>t.batchId===batchId);const goal=Math.max(list.length,Number(db.batches.find(b=>b.id===batchId)?.targetCount)||0);const done=list.filter(t=>t.status==='Concluído').length;return {done,total:goal,pct:goal?Math.round(done/goal*100):0}}
-function statusClass(s){return s==='Concluído'?'green':s==='Aguardando aprovação'?'yellow':s==='Ajustes'?'red':s==='Em edição ou criação'?'orange':s==='Roteiro'?'blue':''}
+function statusClass(s){return s==='Concluído'?'green':s==='Aguardando aprovação'?'yellow':s==='Ajustes'?'red':s==='Em andamento'?'orange':s==='Aguardando gravação'?'blue':''}
 function badge(status){return `<span class="chip ${statusClass(status)}">${esc(status||'A fazer')}</span>`}
 function empty(icon,title,description,button='',action=''){return `<div class="empty"><div class="empty-icon">${icon}</div><h3>${esc(title)}</h3><p>${esc(description)}</p>${button?`<button class="btn" data-action="${action}">＋ ${esc(button)}</button>`:''}</div>`}
 function button(action,label,secondary=false){return `<button class="btn ${secondary?'secondary':''}" data-action="${action}">${label}</button>`}
@@ -265,7 +265,7 @@ function leadCard(l){
  <h3>${esc(l.service)}</h3>${l.name||l.phone?`<p class="lead-person">${esc(l.name||'Sem nome')}${l.phone?' · '+esc(l.phone):''}</p>`:''}${l.notes?`<p class="batch-note">${esc(l.notes)}</p>`:''}
  <div class="lead-actions"><select class="field-control lead-status" data-lead-status="${esc(l.id)}" aria-label="Status do lead">${sel}</select>${waButton(l.phone,greeting(l.name),'Responder')}${l.status!=='Virou oportunidade'?`<button type="button" class="btn secondary sm" data-action="lead-convert" data-id="${esc(l.id)}">Virar oportunidade →</button>`:''}<button type="button" class="btn ghost sm" data-action="lead-edit" data-id="${esc(l.id)}">Editar</button><button type="button" class="icon-button sm" data-action="lead-delete" data-id="${esc(l.id)}" title="Apagar lead" aria-label="Apagar lead">×</button></div></article>`;
 }
-function leadHowItWorks(){return `<section class="panel reveal"><div class="panel-title"><h2>Como funciona</h2></div><ol class="how-list"><li>O cliente clica em um botão de WhatsApp no seu site.</li><li>O OZ Planner registra o serviço que ele escolheu e de onde veio (Instagram, Google…).</li><li>A mensagem chega no seu WhatsApp com um código, ex.: <b>#K7Q2</b>. Procure o mesmo código aqui.</li><li>Preencha nome e telefone e use “Virar oportunidade” para seguir no Comercial.</li></ol><button type="button" class="btn secondary" data-action="wa-biolink">Link para a bio do Instagram</button></section>`}
+function leadHowItWorks(){return `<section class="panel reveal"><div class="panel-title"><h2>Como funciona</h2></div><ol class="how-list"><li>O cliente clica em um botão de WhatsApp no seu site.</li><li>O Ozzy registra o serviço que ele escolheu e de onde veio (Instagram, Google…).</li><li>A mensagem chega no seu WhatsApp com um código, ex.: <b>#K7Q2</b>. Procure o mesmo código aqui.</li><li>Preencha nome e telefone e use “Virar oportunidade” para seguir no Comercial.</li></ol><button type="button" class="btn secondary" data-action="wa-biolink">Link para a bio do Instagram</button></section>`}
 function leadForm(id){
  const l=leadsState.list.find(x=>x.id===id);if(!l)return;
  openModal('Editar lead',`<form id="lead-form" data-id="${esc(l.id)}" class="form-grid"><div class="form-field wide"><p class="form-note">Pedido: <b>${esc(l.service)}</b> · código #${esc(l.ref_code)} · ${esc(new Date(l.created_at).toLocaleString('pt-BR'))}</p></div>${field('Nome do cliente','name',l.name||'','text','maxlength="110"')}${field('WhatsApp (com DDD)','phone',l.phone||'','tel','maxlength="40" placeholder="(81) 99999-9999"')}${selectField('Status','status',LEAD_STATUSES.map(s=>`<option ${s===l.status?'selected':''}>${esc(s)}</option>`).join(''))}${textArea('Observações','notes',l.notes||'')}<div class="form-actions form-field wide"><div></div><div style="display:flex;gap:9px"><button type="button" class="btn secondary" data-close="modal">Cancelar</button><button type="submit" class="btn">Salvar lead</button></div></div></form>`);
@@ -441,7 +441,7 @@ document.addEventListener('input',e=>{if(e.target.matches?.('[data-ai-text]'))ai
    cobrança de aprovação e assistente Ozzy
    ================================================================ */
 const TASK_TYPES=['Programar postagem','Reels','Story','Carrossel','Arte estática','Vídeo','Roteiro','Gravação','Motion','Reunião','Outro'];
-const KANBAN=[['A fazer','A fazer'],['Roteiro','Roteiro'],['Aguardando gravação','Gravação'],['Em edição ou criação','Em produção'],['Aguardando aprovação','Aprovação'],['Ajustes','Ajustes'],['Concluído','Entregue ✓']];
+const KANBAN=[['A fazer','A fazer'],['Em andamento','Em andamento'],['Aguardando gravação','Aguardando gravação'],['Aguardando aprovação','Aprovação'],['Ajustes','Ajustes'],['Concluído','Entregue ✓']];
 let taskView=(()=>{try{return localStorage.getItem('ozzy-task-view')||'kanban'}catch{return 'kanban'}})();
 let taskFilter={client:'all',tag:'all',q:''};
 function allTags(){return [...new Set(db.tasks.flatMap(t=>Array.isArray(t.tags)?t.tags:[]))].sort((a,b)=>a.localeCompare(b,'pt-BR'))}
@@ -588,6 +588,8 @@ function clientFromOpportunity(d,o,reactivate=false){
 function clientDaysSince(isoDate){return Math.floor((Date.parse(today())-Date.parse(String(isoDate).slice(0,10)))/86400000)}
 function clientLifecycle(d){
  if(!d||!Array.isArray(d.clients))return false;let changed=false;
+ // Status é etapa, não tipo: tarefas antigas em "Roteiro" / "Em edição ou criação" passam para "Em andamento"
+ for(const t of d.tasks||[])if(t.status==='Roteiro'||t.status==='Em edição ou criação'){t.status='Em andamento';changed=true}
  for(const o of d.opportunities||[])if(o.status==='Fechado'&&!o.convertedClientId&&!o.clientDeleted&&clientFromOpportunity(d,o))changed=true;
  for(const c of d.clients){
   if(c.archived||clientKindOf(c)!=='Temporário')continue;
@@ -627,8 +629,8 @@ function clientRecordFix(record,old){
  else record.archived=!!old?.archived;
 }
 function newClientBox(){
- return `<div class="form-field wide new-client-box" hidden><label for="f-newClientName">Nome do novo cliente</label><input id="f-newClientName" name="newClientName" maxlength="110" placeholder="Ex.: Clínica Sorriso"><span class="help">Ele entra na aba Clientes, na empresa escolhida abaixo.</span></div>`+
-  `<div class="form-field new-client-box" hidden><label for="f-newClientKind">Tipo de cliente</label><select id="f-newClientKind" name="newClientKind">${CLIENT_KINDS.map(v=>`<option>${v}</option>`).join('')}</select></div>`;
+ return `<div class="form-field wide new-client-box" style="display:none"><label for="f-newClientName">Nome do novo cliente</label><input id="f-newClientName" name="newClientName" maxlength="110" placeholder="Ex.: Clínica Sorriso"><span class="help">Ele entra na aba Clientes, na empresa escolhida abaixo.</span></div>`+
+  `<div class="form-field new-client-box" style="display:none"><label for="f-newClientKind">Tipo de cliente</label><select id="f-newClientKind" name="newClientKind">${CLIENT_KINDS.map(v=>`<option>${v}</option>`).join('')}</select></div>`;
 }
 function clientFromTaskForm(fd,companyId){
  const name=String(fd.get('newClientName')||'').trim().slice(0,110);
@@ -701,7 +703,7 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&document.getElement
 document.addEventListener('change',e=>{
  if(e.target?.name!=='clientId'||!e.target.closest('#entry-form'))return;
  const isNew=e.target.value==='__new';
- document.querySelectorAll('#entry-form .new-client-box').forEach(b=>b.hidden=!isNew);
+ document.querySelectorAll('#entry-form .new-client-box').forEach(b=>b.style.display=isNew?"":"none");
  const inp=document.getElementById('f-newClientName');if(inp){inp.required=isNew;if(isNew)setTimeout(()=>inp.focus(),30)}
 });
 

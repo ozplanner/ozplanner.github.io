@@ -160,6 +160,45 @@ Deno.serve(async (req) => {
       await saveWorkspace(w.owner_id, data);
       return new Response(JSON.stringify({ ok: true, tarefa: { id: t.id, title: t.title, companyId: t.companyId, clientId: t.clientId, priority: t.priority, due: t.due } }), { headers: { "Content-Type": "application/json; charset=utf-8" } });
     }
+    // Vigia do Drive (script do Google): apareceu pasta/arquivo em "Prontos"/"Finalizados" na pasta do cliente.
+    // Move TODAS as tarefas abertas daquele tipo (vídeos ou cards) para "Aguardando aprovação", anexa o link e avisa no Telegram.
+    // Pasta "Roteiros" com arquivo novo: move as tarefas de tipo Roteiro (area "roteiros").
+    // { action: "drive-prontos", clientId, area: "videos"|"cards"|"roteiros"|"todos", folderName, folderUrl, novos }
+    if (body.action === "drive-prontos") {
+      const data = w.data || {};
+      const c = (data.clients || []).find((x: any) => x.id === body.clientId);
+      if (!c) return new Response(JSON.stringify({ ok: false, erro: "cliente não encontrado" }), { status: 404 });
+      const AREA: Record<string, string[]> = {
+        videos: ["Vídeo", "Reels", "Motion"],
+        cards: ["Arte estática", "Carrossel", "Story"],
+        roteiros: ["Roteiro"],
+      };
+      AREA.todos = [...AREA.videos, ...AREA.cards];
+      const area = AREA[body.area] ? body.area : "todos";
+      const nowIso = new Date().toISOString();
+      const hoje = isoOf(todayRecife()).split("-").reverse().join("/");
+      const folderName = String(body.folderName || "Prontos").slice(0, 120);
+      const folderUrl = /^https:\/\/drive\.google\.com\//.test(String(body.folderUrl || "")) ? String(body.folderUrl) : "";
+      const moved: string[] = [];
+      for (const t of data.tasks || []) {
+        if (t.clientId !== c.id || t.status === "Concluído" || t.status === "Aguardando aprovação" || !AREA[area].includes(t.type)) continue;
+        t.status = "Aguardando aprovação";
+        t.sentForApprovalAt = nowIso; t.updatedAt = nowIso; t.completedAt = null;
+        if (folderUrl && !(t.attachments || []).some((a: any) => a.url === folderUrl)) (t.attachments ||= []).push({ name: `${folderName} (Drive)`, url: folderUrl });
+        t.notes = `${t.notes ? t.notes + "\n" : ""}${hoje}: o Ozzy viu "${folderName}" no Drive e moveu para Aguardando aprovação.`;
+        moved.push(t.title);
+      }
+      if (moved.length) await saveWorkspace(w.owner_id, data);
+      const rotulo = area === "videos" ? "vídeo" : area === "cards" ? "card/arte" : area === "roteiros" ? "roteiro" : "vídeo ou card";
+      const oque = typeof body.novos === "number" ? `${body.novos} arquivo(s) novo(s) em` : "Pasta nova:";
+      const msg = `📁 <b>Drive · ${esc(c.name)}</b>\n${oque} <b>${esc(folderName)}</b>\n\n` +
+        (moved.length
+          ? `Movi para <b>Aguardando aprovação</b>:\n${moved.map((x) => `• ${esc(x)}`).join("\n")}\n\nAgora é só mandar pro cliente aprovar. 😉`
+          : `Não achei tarefa aberta de ${rotulo} desse cliente, então não mexi em nada.`) +
+        (folderUrl ? `\n\n🔗 <a href="${folderUrl}">Abrir pasta</a>` : "");
+      if (chatId) await say(chatId, msg);
+      return new Response(JSON.stringify({ ok: true, movidas: moved }), { headers: { "Content-Type": "application/json; charset=utf-8" } });
+    }
     if (body.action === "desfazer-comercial") {
       const data = w.data || {};
       const last = data.settings?.telegram?.last;

@@ -6,6 +6,8 @@
  *    aprovações paradas, lembretes, leads e assuntos em alta por nicho.
  *  - Todo dia às 12h e às 19h: SÓ se houver tarefa de prioridade alta vencendo hoje
  *    (ou atrasada) e ainda não concluída, um aviso curto de atenção.
+ *  - A cada 30 min: vigia as pastas do Drive dos clientes (Prontos/Finalizados/Roteiros)
+ *    e move as tarefas para "Aguardando aprovação" pelo bot do Ozzy.
  *  - A cada 3 horas: copia tarefas com prazo e compromissos para a agenda
  *    "Ozzy" do Google Agenda, com lembrete no celular e por e-mail
  *    (postagens e prioridade alta avisam no dia anterior).
@@ -55,13 +57,15 @@ const MEUS_NICHOS = [
 
 function instalar() {
   ScriptApp.getProjectTriggers()
-    .filter(t => ['enviarResumoDiario', 'sincronizarAgenda', 'enviarAlertaMeioDia', 'enviarAlertaNoite'].includes(t.getHandlerFunction()))
+    .filter(t => ['enviarResumoDiario', 'sincronizarAgenda', 'enviarAlertaMeioDia', 'enviarAlertaNoite', 'vigiarDrive'].includes(t.getHandlerFunction()))
     .forEach(t => ScriptApp.deleteTrigger(t));
   ScriptApp.newTrigger('enviarResumoDiario').timeBased().everyDays(1).atHour(OZ.hora).inTimezone(OZ.fuso).create();
   ScriptApp.newTrigger('enviarAlertaMeioDia').timeBased().everyDays(1).atHour(OZ.horaAlerta).inTimezone(OZ.fuso).create();
   ScriptApp.newTrigger('enviarAlertaNoite').timeBased().everyDays(1).atHour(OZ.horaNoite).inTimezone(OZ.fuso).create();
   ScriptApp.newTrigger('sincronizarAgenda').timeBased().everyHours(3).create();
+  ScriptApp.newTrigger('vigiarDrive').timeBased().everyMinutes(30).create();
   sincronizarAgenda();
+  vigiarDrive(); // 1ª passada: só anota o que já existe nas pastas
   Logger.log('Pronto: resumo ~' + OZ.hora + 'h, avisos de urgentes ~' + OZ.horaAlerta + 'h e ~' + OZ.horaNoite + 'h (só se houver) e agenda "Ozzy" a cada 3 horas.');
 }
 
@@ -122,6 +126,71 @@ function enviarAlerta(momento) {
   GmailApp.sendEmail(prefs.email || payload.email, semEmojiGrande(alertaAssunto(data, list, momento)), 'Abra este e-mail em um leitor com HTML.',
     { htmlBody: emojiParaHtml(alertaHtml(data, list, today, momento)), name: 'Ozzy' });
 }
+/* ---------- Vigia do Drive (a cada 30 min) ----------
+   Olha a "Pasta do Drive" ligada em cada cliente (Links do cliente) e as subpastas dela.
+   - Pasta com "pront" ou "finaliz" no nome (nova, ou com arquivo novo) -> tarefas abertas de vídeo ou card
+     do cliente vão para "Aguardando aprovação" (o tipo sai do nome da pasta ou das pastas de cima).
+   - Pasta com "roteiro" no nome que recebeu arquivo novo -> tarefas de tipo Roteiro vão para "Aguardando aprovação".
+   Na 1ª vez que vê um cliente, só anota o que já existe (não mexe em nada antigo).
+   Quem move as tarefas e avisa no Telegram é o bot do Ozzy (ação drive-prontos). */
+const DRIVE_AREA = [['videos', /v[ií]deo|reels?|motion/i], ['cards', /card|arte|carross|post|design|stor(y|ies)/i]];
+function driveRootIds(c) {
+  const links = (c.attachments || []).filter(a => /drive\.google\.com\/drive\/(u\/\d+\/)?folders\//.test(String(a.url || '')));
+  const own = links.filter(a => /^pasta do drive/i.test(String(a.name || '')));
+  return [...new Set((own.length ? own : links).map(a => String(a.url).match(/folders\/([\w-]+)/)[1]))];
+}
+function driveAreaOf(path) {
+  for (let i = path.length - 1; i >= 0; i--) for (const [area, re] of DRIVE_AREA) if (re.test(path[i])) return area;
+  return 'todos';
+}
+function vigiarDrive() {
+  const data = lerOzzy().data || {};
+  const props = PropertiesService.getScriptProperties();
+  const state = props.getProperties(); // 'dv_<pasta>' = último arquivo visto (ms) · 'dc_<cliente>' = cliente já visto
+  const novo = {};
+  const eventos = [];
+  const inicio = Date.now();
+  (data.clients || []).filter(c => !c.archived).forEach(c => {
+    const roots = driveRootIds(c);
+    if (!roots.length) return;
+    const baseline = !state['dc_' + c.id];
+    const walk = (folder, path, depth) => {
+      if (depth > 4 || Date.now() - inicio > 300000) return;
+      const it = folder.getFolders();
+      while (it.hasNext()) {
+        const f = it.next();
+        const name = f.getName();
+        const p = path.concat(name);
+        const pronta = /pront|finaliz/i.test(name) && !/quase/i.test(name);
+        const roteiro = /roteiro/i.test(name);
+        if (pronta || roteiro) {
+          const key = 'dv_' + f.getId();
+          const last = state[key] !== undefined ? Number(state[key]) : undefined;
+          let newest = 0, novos = 0, total = 0;
+          const fi = f.getFiles();
+          while (fi.hasNext()) { const t = fi.next().getDateCreated().getTime(); total++; if (t > newest) newest = t; if (last !== undefined && t > last) novos++; }
+          const pastaNova = last === undefined;
+          const dispara = !baseline && (roteiro && !pronta ? (pastaNova ? total > 0 : novos > 0) : (pastaNova || novos > 0));
+          if (dispara) eventos.push({ clientId: c.id, area: roteiro && !pronta ? 'roteiros' : driveAreaOf(p.slice(1)), folderName: p.slice(1).join(' › '), folderUrl: f.getUrl(), novos: pastaNova ? (total || 'pasta nova') : novos });
+          novo[key] = String(Math.max(newest, f.getDateCreated().getTime(), last || 0));
+        }
+        walk(f, p, depth + 1);
+      }
+    };
+    roots.forEach(id => { try { const r = DriveApp.getFolderById(id); walk(r, [r.getName()], 0); } catch (e) { Logger.log('Sem acesso à pasta ' + id + ' (' + c.name + '): ' + e); } });
+    novo['dc_' + c.id] = '1';
+  });
+  props.setProperties(novo);
+  const token = String(props.getProperty('OZ_TOKEN') || '').trim();
+  eventos.forEach(ev => {
+    if (typeof ev.novos !== 'number') delete ev.novos;
+    const r = UrlFetchApp.fetch(OZ.supabaseUrl + '/functions/v1/ozzy-telegram', { method: 'post', contentType: 'application/json',
+      headers: { 'x-ozzy-token': token }, payload: JSON.stringify(Object.assign({ action: 'drive-prontos' }, ev)), muteHttpExceptions: true });
+    Logger.log(ev.folderName + ' -> ' + r.getResponseCode() + ' ' + r.getContentText().slice(0, 200));
+  });
+  Logger.log('Vigia do Drive: ' + eventos.length + ' novidade(s).');
+}
+
 function enviarAlertaMeioDia() { enviarAlerta('dia'); }
 function enviarAlertaNoite() { enviarAlerta('noite'); }
 
