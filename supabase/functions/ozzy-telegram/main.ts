@@ -70,7 +70,8 @@ function commercialReply(cr: NonNullable<ReturnType<typeof commercialUpdate>>) {
   const done = cr.doneTasks.length ? `\n\n☑️ Concluí ${cr.doneTasks.length === 1 ? "o lembrete" : "os lembretes"}:\n${cr.doneTasks.map((t) => `• ${esc(t.title)}`).join("\n")}` : "";
   const follow = cr.stage === "Proposta enviada" && cr.items.some((i) => i.created) ? "\n📅 Retorno marcado para daqui a 3 dias (aparece no e-mail)." : "";
   const svc = cr.service ? `\n🧾 ${esc(cr.service)}` : "";
-  return `💼 <b>Comercial: ${esc(cr.stage)}</b>\n${items}${svc}${follow}${done}\n\n<i>Errado? /desfazer</i>`;
+  const cli = cr.clients.length ? `\n\n👤 ${cr.clients.map((c) => `${c.created ? "Cadastrei em Clientes" : "Já está em Clientes"}: <b>${esc(c.name)}</b> (${c.kind}${c.kind === "Temporário" ? ", sai 5 dias depois da entrega" : ""})`).join("\n👤 ")}\n<i>Para mudar o tipo: diga "recorrente" ou "mensal" junto, ou edite a ficha no Ozzy.</i>` : "";
+  return `💼 <b>Comercial: ${esc(cr.stage)}</b>\n${items}${svc}${follow}${cli}${done}\n\n<i>Errado? /desfazer</i>`;
 }
 
 const HELP = `Me manda a tarefa do jeito que você falaria:

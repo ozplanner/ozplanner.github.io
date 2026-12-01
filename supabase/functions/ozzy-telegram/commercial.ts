@@ -10,7 +10,8 @@ export type CommercialResult = {
   stage: Stage;
   items: { id: string; name: string; created: boolean; prev?: string }[];
   doneTasks: { id: string; title: string }[];
-  undo: { kind: "commercial"; title: string; created: string[]; moved: { id: string; prev: string; snap?: any }[]; done: string[] };
+  undo: { kind: "commercial"; title: string; created: string[]; moved: { id: string; prev: string; snap?: any }[]; done: string[]; clientsCreated?: string[]; clientSnaps?: { id: string; snap: any }[] };
+  clients: { name: string; kind: string; created: boolean }[];
   service: string;
 };
 
@@ -140,11 +141,12 @@ export function commercialUpdate(data: any, text: string, newId: () => string, n
   const comp = companyOf(data, text);
   const value = list.length === 1 ? (text.match(/R?\$\s*([\d.]+(?:,\d{1,2})?)/) || [])[1] : undefined;
   const ops: any[] = (data.opportunities ||= []);
-  const res: CommercialResult = { stage, service: deal.service, items: [], doneTasks: [], undo: { kind: "commercial", title: "", created: [], moved: [], done: [] } };
+  const res: CommercialResult = { stage, service: deal.service, items: [], doneTasks: [], clients: [], undo: { kind: "commercial", title: "", created: [], moved: [], done: [], clientsCreated: [], clientSnaps: [] } };
 
   for (const name of list) {
     const key = nrm(name);
     const found = ops.find((o) => { const k = nrm(o.name || ""); return k === key || (key.length >= 4 && (k.includes(key) || key.includes(k)) && k.length >= 4); });
+    let op: any = found;
     if (found) {
       const prev = found.status || "Novo contato";
       res.undo.moved.push({ id: found.id, prev, snap: structuredClone(found) });
@@ -156,15 +158,18 @@ export function commercialUpdate(data: any, text: string, newId: () => string, n
       res.items.push({ id: found.id, name: found.name, created: false, prev });
     } else {
       const id = newId();
-      ops.push({
+      op = {
         id, name: name.slice(0, 110), companyId: comp, contact: "", service: deal.service,
         value: value ? Math.max(0, Number(value.replace(/\./g, "").replace(",", ".")) || 0) : 0,
         nextContact: stage === "Proposta enviada" ? new Date(Date.parse(today) + 3 * 86400_000).toISOString().slice(0, 10) : "",
         status: stage, notes: `Criada pelo Telegram: "${text.slice(0, 300)}"`, created: nowIso, updatedAt: nowIso,
-      });
+      };
+      ops.push(op);
       res.undo.created.push(id);
       res.items.push({ id, name, created: true });
     }
+    // Fechou = vira cliente (Recorrente fica; Temporário sai 5 dias depois da entrega — regra do app)
+    if (stage === "Fechado") ensureClient(data, op, text, nowIso, res, newId);
     // Lembretes de "mandar/enviar orçamento" deste nome ficam concluídos
     if (stage !== "Novo contato") {
       const first = key.split(/\s+/).find((w) => w.length >= 3 && !["esposa", "marido", "doutora", "doutor", "dra", "dr"].includes(w)) || key;
@@ -186,9 +191,33 @@ export function commercialUpdate(data: any, text: string, newId: () => string, n
   return res;
 }
 
+function ensureClient(data: any, op: any, text: string, nowIso: string, res: CommercialResult, newId: () => string) {
+  const clients: any[] = (data.clients ||= []);
+  const name = String(op.name || "").trim();
+  let c = (op.convertedClientId && clients.find((x) => x.id === op.convertedClientId))
+    || clients.find((x) => x.companyId === op.companyId && String(x.name || "").trim().toLowerCase() === name.toLowerCase());
+  if (c) {
+    if (c.archived) {
+      res.undo.clientSnaps!.push({ id: c.id, snap: structuredClone(c) });
+      Object.assign(c, { archived: false, archivedAt: null, deliveredAt: "", deliveredAuto: false, reactivatedAt: nowIso });
+    }
+    res.clients.push({ name: c.name, kind: c.kind === "Temporário" ? "Temporário" : "Recorrente", created: false });
+  } else {
+    const kind = /\b(mensal|mensalidade|recorrente|todo mes|por mes|assinatura|fixo)\b/.test(nrm(`${text} ${op.service || ""}`)) ? "Recorrente" : "Temporário";
+    c = { id: newId(), name, companyId: op.companyId, contact: op.contact || "", services: op.service || "", contract: kind === "Recorrente" ? "Mensal" : "Avulso",
+      kind, notes: op.notes || "", created: nowIso, attachments: [], fromOpportunity: op.id };
+    clients.push(c);
+    res.undo.clientsCreated!.push(c.id);
+    res.clients.push({ name, kind, created: true });
+  }
+  op.convertedClientId = c.id;
+}
+
 /** Desfaz o último aviso comercial. */
 export function commercialUndo(data: any, u: CommercialResult["undo"]) {
   data.opportunities = (data.opportunities || []).filter((o: any) => !u.created.includes(o.id));
   for (const m of u.moved) { const o = (data.opportunities || []).find((x: any) => x.id === m.id); if (o) { if (m.snap) { for (const k of Object.keys(o)) delete o[k]; Object.assign(o, m.snap); } else o.status = m.prev; } }
   for (const id of u.done) { const t = (data.tasks || []).find((x: any) => x.id === id); if (t) t.status = "A fazer"; }
+  data.clients = (data.clients || []).filter((c: any) => !(u.clientsCreated || []).includes(c.id));
+  for (const cs of u.clientSnaps || []) { const c = (data.clients || []).find((x: any) => x.id === cs.id); if (c) { for (const k of Object.keys(c)) delete c[k]; Object.assign(c, cs.snap); } }
 }
